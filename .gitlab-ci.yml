@@ -1,0 +1,151 @@
+# ---------------------------------------------------------------------------
+# SpoolSync — GitLab CI/CD Pipeline
+#
+# Required CI/CD variables (Settings → CI/CD → Variables):
+#   SPOOLSYNC_JWT_SECRET      — JWT signing secret (masked)
+#   SPOOLSYNC_DATABASE_URL    — Full PostgreSQL URL (masked, optional;
+#                               defaults to in-cluster DB)
+#   SYSLOG_HOST               — Syslog host (optional)
+#   KUBECONFIG                — Base64-encoded kubeconfig with cluster access
+#   REGISTRY_USER             — Registry username for artifacts.honex.life
+#   REGISTRY_PASS             — Registry password (masked)
+# ---------------------------------------------------------------------------
+
+variables:
+  REGISTRY: artifacts.honex.life
+  BACKEND_REPO: ${REGISTRY}/spoolsync/backend
+  FRONTEND_REPO: ${REGISTRY}/spoolsync/frontend
+  NAMESPACE: spoolsync
+  RELEASE: spoolsync
+  TAG: ${CI_COMMIT_SHORT_SHA}
+
+stages:
+  - build
+  - push
+  - deploy
+
+# ---------------------------------------------------------------------------
+# Build
+# ---------------------------------------------------------------------------
+
+.build_base:
+  stage: build
+  image: docker:27
+  services:
+    - docker:27-dind
+  before_script:
+    - docker login -u "${REGISTRY_USER}" -p "${REGISTRY_PASS}" "${REGISTRY}"
+  only:
+    - main
+
+build:backend:
+  extends: .build_base
+  script:
+    - |
+      docker build \
+        --build-arg APP_VERSION="${TAG}" \
+        -t "${BACKEND_REPO}:${TAG}" \
+        -t "${BACKEND_REPO}:latest" \
+        ./backend
+    - docker push "${BACKEND_REPO}:${TAG}"
+    - docker push "${BACKEND_REPO}:latest"
+
+build:frontend:
+  extends: .build_base
+  script:
+    - |
+      docker build \
+        --build-arg APP_VERSION="${TAG}" \
+        -t "${FRONTEND_REPO}:${TAG}" \
+        -t "${FRONTEND_REPO}:latest" \
+        ./frontend
+    - docker push "${FRONTEND_REPO}:${TAG}"
+    - docker push "${FRONTEND_REPO}:latest"
+
+# ---------------------------------------------------------------------------
+# Deploy (Helm + post-deploy migrations/seed)
+# ---------------------------------------------------------------------------
+
+deploy:
+  stage: deploy
+  image: alpine:3.20
+  needs:
+    - build:backend
+    - build:frontend
+  before_script:
+    # Install kubectl + helm
+    - apk add --no-cache curl bash openssl
+    - curl -fsSL https://dl.k8s.io/release/v1.30.0/bin/linux/amd64/kubectl -o /usr/local/bin/kubectl && chmod +x /usr/local/bin/kubectl
+    - curl -fsSL https://get.helm.sh/helm-v3.15.0-linux-amd64.tar.gz | tar -xz -C /usr/local/bin --strip-components=1 linux-amd64/helm
+    # Write kubeconfig
+    - mkdir -p ~/.kube
+    - echo "${KUBECONFIG}" | base64 -d > ~/.kube/config
+    - chmod 600 ~/.kube/config
+  script:
+    # Resolve JWT secret
+    - |
+      if [ -n "${SPOOLSYNC_JWT_SECRET:-}" ]; then
+        JWT_SECRET="${SPOOLSYNC_JWT_SECRET}"
+        echo "Using JWT secret from CI variable"
+      elif kubectl get secret "${RELEASE}-secret" -n "${NAMESPACE}" > /dev/null 2>&1; then
+        JWT_SECRET=$(kubectl get secret "${RELEASE}-secret" -n "${NAMESPACE}" \
+          -o jsonpath='{.data.JWT_SECRET}' | base64 -d)
+        echo "Reusing existing JWT secret from cluster"
+      else
+        JWT_SECRET="$(openssl rand -hex 32)"
+        echo "WARNING: Generated a new JWT secret — existing sessions will be invalidated"
+      fi
+
+    # Resolve database URL
+    - DATABASE_URL="${SPOOLSYNC_DATABASE_URL:-postgresql://spoolsync:spoolsync@postgresql.databases.svc.cluster.local:5432/spoolsync?schema=public}"
+
+    # Resolve syslog host
+    - |
+      if [ -n "${SYSLOG_HOST:-}" ]; then
+        SYSLOG_HOST_VALUE="${SYSLOG_HOST}"
+      elif kubectl get secret "${RELEASE}-secret" -n "${NAMESPACE}" > /dev/null 2>&1; then
+        SYSLOG_HOST_VALUE=$(kubectl get secret "${RELEASE}-secret" -n "${NAMESPACE}" \
+          -o jsonpath='{.data.SYSLOG_HOST}' | base64 -d 2>/dev/null || echo "")
+      else
+        SYSLOG_HOST_VALUE=""
+      fi
+
+    # Ensure namespace exists
+    - kubectl create namespace "${NAMESPACE}" --dry-run=client -o yaml | kubectl apply -f -
+
+    # Helm deploy
+    - |
+      helm upgrade --install "${RELEASE}" ./helm/spoolsync \
+        --namespace "${NAMESPACE}" \
+        --set "backend.image.tag=${TAG}" \
+        --set "frontend.image.tag=${TAG}" \
+        --set "secrets.jwtSecret=${JWT_SECRET}" \
+        --set "secrets.databaseUrl=${DATABASE_URL}" \
+        --set "secrets.syslogHost=${SYSLOG_HOST_VALUE}" \
+        --wait --timeout 3m
+
+    # Run Prisma migrations
+    - |
+      kubectl exec -n "${NAMESPACE}" deployment/"${RELEASE}"-backend -- \
+        npx prisma db push --skip-generate --accept-data-loss
+
+    # Seed on first install
+    - |
+      USER_COUNT=$(kubectl exec -n "${NAMESPACE}" deployment/"${RELEASE}"-backend -- \
+        node -e "const{PrismaClient}=require('@prisma/client');const p=new PrismaClient();p.user.count().then(n=>{console.log(n);p.\$disconnect()})" 2>/dev/null || echo "0")
+      if [ "${USER_COUNT}" = "0" ]; then
+        echo "Empty database — running seed"
+        kubectl exec -n "${NAMESPACE}" deployment/"${RELEASE}"-backend -- node prisma/seed.js
+      else
+        echo "Database already seeded (${USER_COUNT} user(s)) — skipping"
+      fi
+
+    - echo "Done — SpoolSync ${TAG} is live in namespace '${NAMESPACE}'"
+    - echo "  Backend image:  ${BACKEND_REPO}:${TAG}"
+    - echo "  Frontend image: ${FRONTEND_REPO}:${TAG}"
+
+  environment:
+    name: production
+    url: https://spoolsync.honex.life
+  only:
+    - main
