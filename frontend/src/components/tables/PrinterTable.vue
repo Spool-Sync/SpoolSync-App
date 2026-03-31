@@ -34,7 +34,7 @@
     </template>
 
     <template #item.actions="{ item }">
-      <v-btn icon="mdi-sync" size="small" variant="text" @click.stop="$emit('sync', item.printerId)" />
+      <v-btn v-if="item.connectMode !== 'connect_server'" icon="mdi-sync" size="small" variant="text" @click.stop="$emit('sync', item.printerId)" />
       <v-btn icon="mdi-pencil" size="small" variant="text" @click.stop="$emit('edit', item)" />
       <v-btn icon="mdi-delete" size="small" variant="text" color="error" @click.stop="$emit('delete', item.printerId)" />
     </template>

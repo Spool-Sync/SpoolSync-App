@@ -131,19 +131,45 @@ function buildIntegrationAdapter(config) {
     async getPrintProgress(connectionDetails) {
       const data = await fetchEndpoint(connectionDetails, "job_details");
       if (!data || !config.data_mapping.print_progress_percentage) return data;
-      // Return structured job info when mapping is available
+
+      // Optionally fetch job info (filename, thumbnail) from a separate endpoint
+      let jobInfo = null;
+      if (config.api.endpoints.job_info) {
+        try { jobInfo = await fetchEndpoint(connectionDetails, "job_info"); } catch { /* non-fatal */ }
+      }
+
+      function mapped(key, fallback = null) {
+        return config.data_mapping[key]
+          ? resolvePath(data, config.data_mapping[key].source, config.data_mapping[key].default ?? fallback)
+          : fallback;
+      }
+
       return {
         raw: data,
-        progress: resolvePath(data, config.data_mapping.print_progress_percentage.source,
-          config.data_mapping.print_progress_percentage.default ?? null),
-        timeRemaining: config.data_mapping.time_remaining_seconds
-          ? resolvePath(data, config.data_mapping.time_remaining_seconds.source, null)
-          : null,
-        timePrinting: config.data_mapping.time_printing_seconds
-          ? resolvePath(data, config.data_mapping.time_printing_seconds.source, null)
-          : null,
-        filament: config.data_mapping.filament_material
-          ? resolvePath(data, config.data_mapping.filament_material.source, null)
+        // Core progress
+        progress:      mapped("print_progress_percentage", 0),
+        timeRemaining: mapped("time_remaining_seconds"),
+        timePrinting:  mapped("time_printing_seconds"),
+        filament:      mapped("filament_material"),
+        // Temperatures
+        tempBed:       mapped("temp_bed"),
+        targetBed:     mapped("target_bed"),
+        tempNozzle:    mapped("temp_nozzle"),
+        targetNozzle:  mapped("target_nozzle"),
+        // Motion / overrides
+        axisZ:         mapped("axis_z"),
+        speed:         mapped("speed"),
+        flow:          mapped("flow"),
+        // Fans
+        fanHotend:     mapped("fan_hotend"),
+        fanPrint:      mapped("fan_print"),
+        // Multi-material filament change countdown
+        filamentChangeIn: mapped("filament_change_in"),
+        // File info from job_info endpoint
+        fileName:      jobInfo?.file?.display_name ?? jobInfo?.file?.name ?? null,
+        // storagePath is e.g. "usb/3DBENC~2.BGC" — usable in the thumbnail proxy and file ops
+        storagePath:   jobInfo?.file
+          ? [(jobInfo.file.path ?? '').replace(/^\/+|\/+$/g, ''), jobInfo.file.name ?? ''].filter(Boolean).join('/')
           : null,
       };
     },

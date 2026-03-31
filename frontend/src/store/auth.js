@@ -67,6 +67,7 @@ export const useAuthStore = defineStore('auth', () => {
         spoolSortBy: data.spoolSortBy ?? 'createdAt',
         spoolSortOrder: data.spoolSortOrder ?? 'desc',
         tableGroupBy: data.tableGroupBy ?? data.spoolGroupBy ?? 'material',
+        showPrinterSidebar: data.showPrinterSidebar ?? true,
       };
     } catch {
       // silently fall back to defaults
@@ -87,6 +88,7 @@ export const useAuthStore = defineStore('auth', () => {
         spoolSortBy: data.spoolSortBy ?? 'createdAt',
         spoolSortOrder: data.spoolSortOrder ?? 'desc',
         tableGroupBy: data.tableGroupBy ?? data.spoolGroupBy ?? 'material',
+        showPrinterSidebar: data.showPrinterSidebar ?? true,
       };
     } catch {
       // keep optimistic update on failure

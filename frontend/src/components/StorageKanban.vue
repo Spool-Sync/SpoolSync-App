@@ -305,9 +305,38 @@ async function onDropStorage(targetColumnId) {
   const newLocationId = targetColumnId === '__unassigned__' ? null : targetColumnId;
   const isFromHolder = fromId && fromId !== '__unassigned__' && !locationStore.locations.find(l => l.storageLocationId === fromId);
 
-  // If dragging off a printing printer's slot, ask for confirmation first
+  // If dragging off a printer slot, check for filament_reload (staging) first
   if (isFromHolder) {
     const sourcePrinter = findPrinterForHolder(fromId);
+
+    if (sourcePrinter?.features?.includes('filament_reload')) {
+      // buddy printer: stage the removal and move the spool to storage in DB.
+      // Physical unload is deferred until the user clicks "Begin Reload".
+      if (sourcePrinter?.status === 'PRINTING') {
+        pendingDropPrinterName.value = sourcePrinter.name;
+        pendingDropAction = async () => {
+          await printerStore.stageSpool(fromId, null);
+          await spoolStore.updateSpool(spoolId, { storageLocationId: newLocationId });
+          await spoolStore.fetchSpools();
+        };
+        printingConfirmDialog.value = true;
+        return;
+      }
+      try {
+        await printerStore.stageSpool(fromId, null);
+      } catch { /* ignore */ }
+      locationOverrides.value = { ...locationOverrides.value, [spoolId]: newLocationId };
+      try {
+        await spoolStore.updateSpool(spoolId, { storageLocationId: newLocationId });
+      } catch { /* ignore */ } finally {
+        const overrides = { ...locationOverrides.value };
+        delete overrides[spoolId];
+        locationOverrides.value = overrides;
+      }
+      return;
+    }
+
+    // Non-buddy printer: ask confirmation if printing, then immediate unload
     if (sourcePrinter?.status === 'PRINTING') {
       pendingDropPrinterName.value = sourcePrinter.name;
       pendingDropAction = async (force) => {
@@ -319,10 +348,7 @@ async function onDropStorage(targetColumnId) {
       printingConfirmDialog.value = true;
       return;
     }
-  }
 
-  // Normal (non-printing) path
-  if (isFromHolder) {
     try {
       await apiClient.delete(`/printers/holders/${fromId}/assign-spool`);
       await printerStore.fetchPrinters();

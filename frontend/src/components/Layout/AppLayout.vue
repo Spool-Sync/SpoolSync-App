@@ -44,9 +44,16 @@
       </v-banner>
 
       <v-container fluid class="pa-2 pa-sm-4 page-view">
-        <RouterView />
+        <RouterView v-slot="{ Component, route }">
+          <keep-alive include="PrinterDetailView" :max="5">
+            <component :is="Component" :key="route.path" />
+          </keep-alive>
+        </RouterView>
       </v-container>
     </v-main>
+
+    <!-- Global spool-detail dialog — opened anywhere a spool link would navigate -->
+    <SpoolDetailDialog />
 
     <!-- Global NFC-triggered ingest dialog -->
     <IngestSpoolDialog
@@ -84,6 +91,7 @@ import { ref, onMounted, onUnmounted, watch } from "vue";
 import SideNavBar from "./SideNavBar.vue";
 import HeaderBar from "./HeaderBar.vue";
 import SpoolForm from "@/components/forms/SpoolForm.vue";
+import SpoolDetailDialog from "@/components/dialogs/SpoolDetailDialog.vue";
 import IngestSpoolDialog from "@/components/dialogs/IngestSpoolDialog.vue";
 import { useUiStore } from "@/store/ui";
 import { useAuthStore } from "@/store/auth";

@@ -5,188 +5,160 @@
     }}</v-card-title>
     <v-card-text>
       <v-form ref="form" @submit.prevent="handleSubmit">
-        <!-- ── EDIT MODE: only weight, location, and NFC tag ── -->
+        <!-- ── EDIT MODE ── -->
         <template v-if="spool">
-          <!-- Read-only filament type display -->
-          <v-list-item
+          <!-- Filament type header -->
+          <div
             v-if="spool.filamentType"
-            rounded="lg"
-            class="mb-4 pa-3"
-            :style="{
-              background: 'rgba(var(--v-theme-surface-variant), 0.4)',
-              border: '1px solid rgba(var(--v-border-color), 0.12)',
-            }"
+            class="d-flex align-center mb-4 pa-3 rounded-lg"
+            style="
+              background: rgba(var(--v-theme-surface-variant), 0.4);
+              border: 1px solid rgba(var(--v-border-color), 0.12);
+              gap: 10px;
+            "
           >
-            <template #prepend>
-              <div
-                class="rounded-circle mr-2"
-                :style="{
-                  width: '20px',
-                  height: '20px',
-                  background: spool.filamentType.colorHex || '#9e9e9e',
-                  flexShrink: 0,
-                }"
-              />
-            </template>
-            <v-list-item-title class="text-body-2 font-weight-medium">
-              {{ spool.filamentType.brand }} · {{ spool.filamentType.material }}
-            </v-list-item-title>
-            <v-list-item-subtitle class="text-caption">
-              {{ spool.filamentType.name
-              }}{{
-                spool.filamentType.color ? ` · ${spool.filamentType.color}` : ""
-              }}
-            </v-list-item-subtitle>
-          </v-list-item>
-
-          <!-- Weight section: ingest mode or manual mode -->
-          <div class="mb-2">
-            <!-- ── Ingest mode ── -->
             <div
-              v-if="showIngest"
-              class="pa-3 rounded-lg"
-              style="
-                border: 1px solid rgba(var(--v-border-color), 0.2);
-                background: rgba(var(--v-theme-surface-variant), 0.3);
-              "
-            >
-              <!-- Header: ingest point selector + pencil to go manual -->
-              <div class="d-flex align-center mb-3">
-                <v-select
-                  v-model="selectedIngestId"
-                  :items="ingestHolders"
-                  item-title="name"
-                  item-value="spoolHolderId"
-                  label="Ingest point"
-                  variant="outlined"
-                  density="compact"
-                  clearable
-                  hide-details
-                  class="flex-grow-1"
-                />
-                <v-tooltip text="Switch to manual entry" location="top">
-                  <template #activator="{ props: tip }">
-                    <v-btn
-                      v-bind="tip"
-                      size="x-small"
-                      variant="text"
-                      icon="mdi-pencil"
-                      class="ml-2"
-                      @click="switchToManual"
-                    />
-                  </template>
-                </v-tooltip>
+              class="rounded-circle flex-shrink-0"
+              :style="{
+                width: '22px',
+                height: '22px',
+                background: spool.filamentType.colorHex || '#9e9e9e',
+              }"
+            />
+            <div style="min-width: 0">
+              <div class="text-body-2 font-weight-medium text-truncate">
+                {{ spool.filamentType.brand }} · {{ spool.filamentType.material }}
               </div>
-
-              <div v-if="selectedIngestId">
-                <!-- Two-column: saved weight vs live sensor weight -->
-                <div class="d-flex ga-4 mb-3">
-                  <div class="flex-1">
-                    <div class="text-caption text-medium-emphasis mb-1">
-                      Saved weight
-                    </div>
-                    <div class="text-h6 font-weight-bold">
-                      {{ Math.round(formData.currentWeight_g) }}g
-                    </div>
-                    <div class="text-caption text-medium-emphasis">
-                      {{
-                        Math.round(
-                          Math.max(
-                            0,
-                            formData.currentWeight_g - effectiveCoreWeight,
-                          ),
-                        )
-                      }}g filament
-                    </div>
-                  </div>
-                  <v-divider vertical />
-                  <div class="flex-1">
-                    <div class="text-caption text-medium-emphasis mb-1">
-                      On scale now
-                    </div>
-                    <div
-                      class="text-h6 font-weight-bold"
-                      :class="liveWeight != null ? '' : 'text-medium-emphasis'"
-                    >
-                      {{
-                        liveWeight != null ? `${Math.round(liveWeight)}g` : "—"
-                      }}
-                    </div>
-                    <div
-                      v-if="liveWeight != null"
-                      class="text-caption text-medium-emphasis"
-                    >
-                      {{
-                        Math.round(
-                          Math.max(0, liveWeight - effectiveCoreWeight),
-                        )
-                      }}g filament
-                    </div>
-                  </div>
-                </div>
-                <v-btn
-                  color="primary"
-                  variant="tonal"
-                  size="small"
-                  block
-                  :disabled="liveWeight == null"
-                  @click="applyLiveWeight"
-                >
-                  <v-icon start>mdi-check</v-icon>
-                  Use scale reading ({{
-                    liveWeight != null ? `${Math.round(liveWeight)}g` : "—"
-                  }})
-                </v-btn>
-              </div>
-              <div
-                v-else
-                class="text-caption text-medium-emphasis text-center py-2"
-              >
-                Select an ingest point to read live weight
+              <div class="text-caption text-medium-emphasis text-truncate">
+                {{ spool.filamentType.name }}{{ spool.filamentType.color ? ` · ${spool.filamentType.color}` : "" }}
               </div>
             </div>
+          </div>
 
-            <!-- ── Manual mode ── -->
-            <v-text-field
-              v-else
-              v-model.number="formData.currentWeight_g"
-              label="Current Weight (g)"
-              type="number"
-              variant="outlined"
-              density="compact"
-              hide-details
-              required
-            >
-              <template #append-inner>
-                <v-tooltip text="Use ingest scale" location="top">
-                  <template #activator="{ props: tip }">
-                    <v-btn
-                      v-bind="tip"
-                      size="x-small"
-                      variant="text"
-                      icon="mdi-scale"
-                      :disabled="ingestHolders.length === 0"
-                      @click="
-                        showIngest = true;
-                        persistIngestPreference(true);
-                      "
-                    />
-                  </template>
-                </v-tooltip>
-              </template>
-            </v-text-field>
+          <!-- ── Weight ── -->
+          <div class="edit-section-label mb-2">
+            <v-icon size="13">mdi-scale</v-icon>
+            Weight
+          </div>
+
+          <!-- Ingest mode -->
+          <div
+            v-if="showIngest"
+            class="pa-3 rounded-lg mb-3"
+            style="
+              border: 1px solid rgba(var(--v-border-color), 0.2);
+              background: rgba(var(--v-theme-surface-variant), 0.3);
+            "
+          >
+            <div class="d-flex align-center mb-3">
+              <v-select
+                v-model="selectedIngestId"
+                :items="ingestHolders"
+                item-title="name"
+                item-value="spoolHolderId"
+                label="Scale / Ingest point"
+                variant="outlined"
+                density="compact"
+                clearable
+                hide-details
+                class="flex-grow-1"
+              />
+              <v-tooltip text="Switch to manual entry" location="top">
+                <template #activator="{ props: tip }">
+                  <v-btn
+                    v-bind="tip"
+                    size="x-small"
+                    variant="text"
+                    icon="mdi-pencil"
+                    class="ml-2"
+                    @click="switchToManual"
+                  />
+                </template>
+              </v-tooltip>
+            </div>
+            <div v-if="selectedIngestId">
+              <div class="d-flex ga-4 mb-3">
+                <div class="flex-1">
+                  <div class="text-caption text-medium-emphasis mb-1">Saved weight</div>
+                  <div class="text-h6 font-weight-bold">{{ Math.round(formData.currentWeight_g) }}g</div>
+                  <div class="text-caption text-medium-emphasis">
+                    {{ Math.round(Math.max(0, formData.currentWeight_g - effectiveCoreWeight)) }}g filament
+                  </div>
+                </div>
+                <v-divider vertical />
+                <div class="flex-1">
+                  <div class="text-caption text-medium-emphasis mb-1">On scale now</div>
+                  <div class="text-h6 font-weight-bold" :class="liveWeight != null ? '' : 'text-medium-emphasis'">
+                    {{ liveWeight != null ? `${Math.round(liveWeight)}g` : "—" }}
+                  </div>
+                  <div v-if="liveWeight != null" class="text-caption text-medium-emphasis">
+                    {{ Math.round(Math.max(0, liveWeight - effectiveCoreWeight)) }}g filament
+                  </div>
+                </div>
+              </div>
+              <v-btn
+                color="primary"
+                variant="tonal"
+                size="small"
+                block
+                :disabled="liveWeight == null"
+                @click="applyLiveWeight"
+              >
+                <v-icon start>mdi-check</v-icon>
+                Use scale reading ({{ liveWeight != null ? `${Math.round(liveWeight)}g` : "—" }})
+              </v-btn>
+            </div>
+            <div v-else class="text-caption text-medium-emphasis text-center py-2">
+              Select an ingest point to read live weight
+            </div>
+          </div>
+
+          <!-- Manual mode -->
+          <v-text-field
+            v-else
+            v-model.number="formData.currentWeight_g"
+            label="Current Weight (g)"
+            type="number"
+            variant="outlined"
+            density="compact"
+            hide-details
+            required
+            class="mb-3"
+          >
+            <template #append-inner>
+              <v-tooltip text="Use ingest scale" location="top">
+                <template #activator="{ props: tip }">
+                  <v-btn
+                    v-bind="tip"
+                    size="x-small"
+                    variant="text"
+                    icon="mdi-scale"
+                    :disabled="ingestHolders.length === 0"
+                    @click="showIngest = true; persistIngestPreference(true);"
+                  />
+                </template>
+              </v-tooltip>
+            </template>
+          </v-text-field>
+
+          <!-- ── Storage ── -->
+          <v-divider class="mb-3" />
+          <div class="edit-section-label mb-2">
+            <v-icon size="13">mdi-map-marker-outline</v-icon>
+            Storage
           </div>
 
           <v-select
             v-model="storageLocationId"
-            :items="storageLocations"
+            :items="locationStore.locations"
             item-title="name"
             item-value="storageLocationId"
-            label="Storage Location (optional)"
+            label="Location (optional)"
             variant="outlined"
             density="compact"
             clearable
-            class="mb-2"
+            hide-details
+            class="mb-3"
           >
             <template #item="{ item, props: itemProps }">
               <v-list-item
@@ -211,10 +183,16 @@
             type="number"
             variant="outlined"
             density="compact"
-            :hint="`Filament type default: ${spool?.filamentType?.spoolWeight_g ?? 200}g — set here to override for this spool`"
+            :hint="`Filament type default: ${spool?.filamentType?.spoolWeight_g ?? 200}g`"
             persistent-hint
-            class="mb-2"
           />
+
+          <!-- ── Details ── -->
+          <v-divider class="mt-1 mb-3" />
+          <div class="edit-section-label mb-2">
+            <v-icon size="13">mdi-tag-outline</v-icon>
+            Details
+          </div>
 
           <v-text-field
             v-model="formData.nfcTagId"
@@ -222,7 +200,125 @@
             prepend-inner-icon="mdi-nfc"
             variant="outlined"
             density="compact"
+            hide-details
           />
+
+          <!-- ── Stage to Printer ── -->
+          <template v-if="printersWithHolders.length">
+            <div>
+              <v-divider class="mt-1 mb-3" />
+              <div class="edit-section-label mb-2">
+                <v-icon size="13">mdi-printer-3d</v-icon>
+                Stage to Printer
+              </div>
+
+              <v-select
+                v-model="selectedPrinterId"
+                :items="printersWithHolders"
+                item-title="name"
+                item-value="printerId"
+                label="Select printer"
+                variant="outlined"
+                density="compact"
+                clearable
+                hide-details
+              />
+
+              <!-- Mini printer card -->
+              <div v-if="selectedPrinterData" class="stage-printer-card mt-2">
+                <div class="d-flex align-center px-2 py-2 stage-printer-header">
+                  <span class="text-caption font-weight-bold flex-grow-1 text-truncate">
+                    {{ selectedPrinterData.name }}
+                  </span>
+                  <PrinterStatusChip
+                    :status="selectedPrinterData.status"
+                    :printer-type="selectedPrinterData.type"
+                    size="x-small"
+                  />
+                </div>
+                <v-divider />
+                <div class="pa-2">
+                  <div
+                    v-for="holder in selectedPrinterHolders"
+                    :key="holder.spoolHolderId"
+                    class="stage-holder-slot mb-1"
+                    :class="{ 'stage-holder-slot--selected': selectedStageHolderId === holder.spoolHolderId }"
+                    @click="selectedStageHolderId = selectedStageHolderId === holder.spoolHolderId ? null : holder.spoolHolderId"
+                  >
+                    <div class="d-flex align-center px-2 py-1">
+                      <v-icon size="13" class="mr-1 text-medium-emphasis">mdi-tray</v-icon>
+                      <span class="text-caption font-weight-medium text-medium-emphasis">
+                        {{ holder.slotIndex != null ? `Slot ${holder.slotIndex + 1}` : holder.name }}
+                      </span>
+                      <v-chip
+                        v-if="selectedStageHolderId === holder.spoolHolderId"
+                        size="x-small"
+                        color="primary"
+                        variant="tonal"
+                        class="ml-auto"
+                      >selected</v-chip>
+                    </div>
+
+                    <!-- Current spool -->
+                    <div v-if="holder.associatedSpool" class="spool-mini mx-1 mb-1">
+                      <div
+                        class="spool-mini-accent"
+                        :style="{ background: holder.associatedSpool.filamentType?.colorHex || '#9e9e9e' }"
+                      />
+                      <div class="pa-1 flex-grow-1" style="min-width: 0">
+                        <div class="text-caption font-weight-medium text-truncate">
+                          {{ holder.associatedSpool.filamentType?.brand }}
+                          {{ holder.associatedSpool.filamentType?.name || "(unknown)" }}
+                        </div>
+                        <div class="text-caption text-medium-emphasis">
+                          {{ Math.round(Math.max(0,
+                            (holder.currentWeight_g ?? holder.associatedSpool.currentWeight_g) -
+                            (holder.associatedSpool.filamentType?.spoolWeight_g ?? 200)
+                          )) }}g filament
+                        </div>
+                      </div>
+                    </div>
+                    <div v-else class="text-center text-caption text-medium-emphasis py-2">
+                      Empty
+                    </div>
+
+                    <!-- Staged pending chip -->
+                    <div v-if="holder.stagedSpool" class="px-2 pb-1">
+                      <v-chip
+                        size="x-small"
+                        color="warning"
+                        variant="tonal"
+                        prepend-icon="mdi-clock-outline"
+                        class="text-truncate"
+                        style="max-width: 100%"
+                      >
+                        Pending: {{ holder.stagedSpool.filamentType?.material }}
+                      </v-chip>
+                    </div>
+                  </div>
+
+                  <div v-if="stagedSuccess" class="text-caption text-success mt-1 ml-1">
+                    <v-icon size="12" class="mr-1" color="success">mdi-check-circle</v-icon>
+                    Staged to {{ stagedSuccess }}
+                  </div>
+
+                  <v-btn
+                    v-if="selectedStageHolderId"
+                    color="primary"
+                    variant="tonal"
+                    size="small"
+                    block
+                    class="mt-2"
+                    :loading="staging"
+                    @click="handleStage"
+                  >
+                    <v-icon start>mdi-tray-arrow-up</v-icon>
+                    Stage Spool
+                  </v-btn>
+                </div>
+              </div>
+            </div>
+          </template>
         </template>
 
         <!-- ── CREATE MODE: full filament selection flow ── -->
@@ -356,9 +452,79 @@
                 variant="outlined"
                 density="compact"
                 required
-              />
+              >
+                <template #append-inner>
+                  <v-tooltip text="Use scale" location="top">
+                    <template #activator="{ props: tip }">
+                      <v-btn
+                        v-bind="tip"
+                        size="x-small"
+                        variant="text"
+                        icon="mdi-scale"
+                        :disabled="ingestHolders.length === 0"
+                        @click="
+                          showIngest = true;
+                          persistIngestPreference(true);
+                        "
+                      />
+                    </template>
+                  </v-tooltip>
+                </template>
+              </v-text-field>
             </v-col>
           </v-row>
+
+          <!-- Scale picker (create mode) -->
+          <div v-if="showIngest && !spool" class="mb-3 pa-3 rounded-lg" style="border: 1px solid rgba(var(--v-border-color), 0.2); background: rgba(var(--v-theme-surface-variant), 0.3)">
+            <div class="d-flex align-center mb-3">
+              <v-select
+                v-model="selectedIngestId"
+                :items="ingestHolders"
+                item-title="name"
+                item-value="spoolHolderId"
+                label="Scale / Ingest point"
+                variant="outlined"
+                density="compact"
+                clearable
+                hide-details
+                class="flex-grow-1"
+              />
+              <v-tooltip text="Switch to manual entry" location="top">
+                <template #activator="{ props: tip }">
+                  <v-btn
+                    v-bind="tip"
+                    size="x-small"
+                    variant="text"
+                    icon="mdi-pencil"
+                    class="ml-2"
+                    @click="switchToManual"
+                  />
+                </template>
+              </v-tooltip>
+            </div>
+            <div v-if="selectedIngestId" class="d-flex align-center ga-3 mb-3">
+              <div>
+                <div class="text-caption text-medium-emphasis mb-1">On scale now</div>
+                <div class="text-h6 font-weight-bold" :class="liveWeight != null ? '' : 'text-medium-emphasis'">
+                  {{ liveWeight != null ? `${Math.round(liveWeight)}g` : "—" }}
+                </div>
+              </div>
+              <v-btn
+                color="primary"
+                variant="tonal"
+                size="small"
+                :disabled="liveWeight == null"
+                class="ml-auto"
+                @click="applyLiveWeight"
+              >
+                <v-icon start>mdi-check</v-icon>
+                Use ({{ liveWeight != null ? `${Math.round(liveWeight)}g` : "—" }})
+              </v-btn>
+            </div>
+            <div v-else class="text-caption text-medium-emphasis text-center py-2">
+              Select a scale to read live weight
+            </div>
+          </div>
 
           <v-text-field
             v-if="selectedVariant"
@@ -409,7 +575,7 @@
 
           <v-select
             v-model="storageLocationId"
-            :items="storageLocations"
+            :items="locationStore.locations"
             item-title="name"
             item-value="storageLocationId"
             label="Storage Location (optional)"
@@ -465,13 +631,16 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, watch, onMounted, onUnmounted } from "vue";
+import { ref, reactive, computed, watch, onMounted } from "vue";
 import { useSpoolStore } from "@/store/spools";
 import { useFilamentTypeStore } from "@/store/filamentTypes";
 import { useSpoolHolderStore } from "@/store/spoolHolders";
+import { useEsp32DeviceStore } from "@/store/esp32Devices";
+import { useStorageLocationStore } from "@/store/storageLocations";
 import { useAuthStore } from "@/store/auth";
+import { usePrinterStore } from "@/store/printers";
+import PrinterStatusChip from "@/components/PrinterStatusChip.vue";
 import { useFavoriteBrands } from "@/composables/useFavoriteBrands";
-import apiClient from "@/services/apiClient";
 import { storageTypeInfo } from "@/utils/storageTypes";
 
 const props = defineProps({
@@ -483,7 +652,10 @@ const emit = defineEmits(["saved", "cancel"]);
 const spoolStore = useSpoolStore();
 const filamentTypeStore = useFilamentTypeStore();
 const spoolHolderStore = useSpoolHolderStore();
+const esp32Store = useEsp32DeviceStore();
+const locationStore = useStorageLocationStore();
 const authStore = useAuthStore();
+const printerStore = usePrinterStore();
 const { favoriteBrands, toggleFavorite } = useFavoriteBrands();
 
 const saving = ref(false);
@@ -499,14 +671,47 @@ const orderStatusOptions = [
   "DELIVERED",
 ];
 
-// ── Ingest-point live weighing (edit mode only) ────────────────────────────
+// ── Stage to printer holder ────────────────────────────────────────────────
+const selectedPrinterId = ref(null);
+const selectedStageHolderId = ref(null);
+const staging = ref(false);
+const stagedSuccess = ref(null);
+
+watch(selectedPrinterId, () => {
+  selectedStageHolderId.value = null;
+});
+
+// ── Scale / live weighing ──────────────────────────────────────────────────
 const showIngest = ref(false);
 const selectedIngestId = ref(null);
-const ingestHolders = ref([]);
+
+// All ESP32-backed spool holders — reactive, mirrors WeighView's esp32Channels
+const ingestHolders = computed(() => {
+  const items = [];
+  for (const device of esp32Store.devices) {
+    for (const holder of device.spoolHolders ?? []) {
+      items.push({
+        spoolHolderId: holder.spoolHolderId,
+        name: `${device.name} — ${holder.name}`,
+      });
+    }
+  }
+  return items;
+});
 
 // Persist holder selection to user preferences
 watch(selectedIngestId, (id) => {
   authStore.updatePreferences({ ingestStationId: id ?? null });
+});
+
+// Clear selection if the chosen holder disappears (e.g. device deleted)
+watch(ingestHolders, (holders) => {
+  if (
+    selectedIngestId.value &&
+    !holders.find((h) => h.spoolHolderId === selectedIngestId.value)
+  ) {
+    selectedIngestId.value = null;
+  }
 });
 
 function persistIngestPreference(useIngest) {
@@ -518,12 +723,13 @@ function switchToManual() {
   persistIngestPreference(false);
 }
 
+// Live weight from holderStore (kept current by WebSocket spool:update events)
 const liveWeight = computed(() => {
   if (!selectedIngestId.value) return null;
-  return (
-    spoolHolderStore.ingestUpdates[selectedIngestId.value]?.currentWeight_g ??
-    null
+  const holder = spoolHolderStore.holders.find(
+    (h) => h.spoolHolderId === selectedIngestId.value,
   );
+  return holder?.currentWeight_g ?? null;
 });
 
 function applyLiveWeight() {
@@ -532,9 +738,10 @@ function applyLiveWeight() {
   }
 }
 
+
 // Cascading dropdown state (create mode only)
 const brands = ref([]);
-const brandsLoading = ref(false);
+const brandsLoading = ref(true);
 const selectedBrand = ref("");
 
 const sortedBrands = computed(() => {
@@ -559,8 +766,7 @@ const selectedMaterial = ref("");
 const filteredFilamentTypes = ref([]);
 const selectedVariant = ref(null);
 
-// Storage location
-const storageLocations = ref([]);
+// Storage location — use shared store so names show immediately (already cached)
 const storageLocationId = ref(
   props.spool?.storageLocations?.[0]?.storageLocationId ?? null,
 );
@@ -571,10 +777,9 @@ const formData = reactive({
     props.spool?.initialWeight_g ?? props.defaults.initialWeight_g ?? 1000,
   currentWeight_g:
     props.spool?.currentWeight_g ?? props.defaults.currentWeight_g ?? 1000,
-  coreWeight_g:
-    props.spool?.coreWeight_g ??
-    props.spool?.filamentType?.spoolWeight_g ??
-    null,
+  // Only pre-fill if there's an explicit per-spool override; don't inherit
+  // the filament type default or saving would write a redundant override.
+  coreWeight_g: props.spool?.coreWeight_g ?? null,
   nfcTagId: props.spool?.nfcTagId ?? props.defaults.nfcTagId ?? "",
   orderStatus: props.spool?.orderStatus || "IN_STOCK",
   notes: props.spool?.notes || "",
@@ -585,6 +790,42 @@ const effectiveCoreWeight = computed(
   () =>
     formData.coreWeight_g ?? props.spool?.filamentType?.spoolWeight_g ?? 200,
 );
+
+const printersWithHolders = computed(() =>
+  printerStore.printers.filter((p) =>
+    (p.spoolHolders ?? []).some((h) => h.assignmentType === "PRINTER"),
+  ),
+);
+
+const selectedPrinterData = computed(() =>
+  printersWithHolders.value.find((p) => p.printerId === selectedPrinterId.value) ?? null,
+);
+
+const selectedPrinterHolders = computed(() =>
+  (selectedPrinterData.value?.spoolHolders ?? [])
+    .filter((h) => h.assignmentType === "PRINTER")
+    .sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1)),
+);
+
+const selectedHolderInfo = computed(() =>
+  (selectedPrinterData.value?.spoolHolders ?? []).find(
+    (h) => h.spoolHolderId === selectedStageHolderId.value,
+  ) ?? null,
+);
+
+async function handleStage() {
+  if (!selectedStageHolderId.value || !props.spool) return;
+  staging.value = true;
+  stagedSuccess.value = null;
+  try {
+    await printerStore.stageSpool(selectedStageHolderId.value, props.spool.spoolId);
+    stagedSuccess.value = selectedPrinterData.value?.name ?? "printer";
+    selectedStageHolderId.value = null;
+    setTimeout(() => { stagedSuccess.value = null; }, 4000);
+  } finally {
+    staging.value = false;
+  }
+}
 
 // Compute filament type reorder threshold in grams
 const filamentTypeReorderThreshold_g = computed(() => {
@@ -598,35 +839,26 @@ const filamentTypeReorderThreshold_g = computed(() => {
 });
 
 onMounted(async () => {
-  const requests = [
+  // Always fetch devices + holders so the scale works in both edit and create mode
+  const [brandsResult] = await Promise.all([
     filamentTypeStore.fetchBrands(),
-    apiClient.get("/storage-locations"),
-  ];
-  if (props.spool)
-    requests.push(
-      apiClient.get("/spool-holders", {
-        params: { assignmentType: "INGEST_POINT" },
-      }),
-    );
-
-  const [brandsResult, locationsResult, holdersResult] =
-    await Promise.all(requests);
+    locationStore.fetchLocations(),
+    esp32Store.fetchDevices(),
+    spoolHolderStore.fetchSpoolHolders(),
+    printerStore.fetchPrinters(),
+  ]);
   brands.value = brandsResult;
-  storageLocations.value = locationsResult.data;
-  if (holdersResult) {
-    ingestHolders.value = holdersResult.data.filter((h) => h.hasLoadCell);
-    const savedId = authStore.preferences.ingestStationId;
-    const savedMode = authStore.preferences.useIngestMode;
-    if (savedMode && ingestHolders.value.length > 0) {
-      showIngest.value = true;
-      // Restore last-used holder if it still exists
-      if (
-        savedId &&
-        ingestHolders.value.find((h) => h.spoolHolderId === savedId)
-      ) {
-        selectedIngestId.value = savedId;
-      }
-    }
+  brandsLoading.value = false;
+
+  // Restore saved scale preference — auto-show if a default station is configured
+  const savedId = authStore.preferences.ingestStationId;
+  const savedMode = authStore.preferences.useIngestMode;
+  const defaultScaleId = authStore.preferences.defaultScaleId;
+  const preferredId = savedId || defaultScaleId;
+  if (ingestHolders.value.length > 0 && (preferredId || savedMode)) {
+    showIngest.value = true;
+    const matchedHolder = preferredId && ingestHolders.value.find((h) => h.spoolHolderId === preferredId);
+    if (matchedHolder) selectedIngestId.value = preferredId;
   }
 
   // Edit mode: no cascading dropdowns needed
@@ -758,5 +990,62 @@ async function handleSubmit() {
 .color-swatch--active {
   border-color: rgba(255, 255, 255, 0.9);
   box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.5);
+}
+
+.edit-section-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(var(--v-theme-on-surface), 0.5);
+}
+
+.stage-printer-card {
+  background: rgba(var(--v-theme-surface-variant), 0.4);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.stage-printer-header {
+  border-radius: 10px 10px 0 0;
+}
+
+.stage-holder-slot {
+  background: rgba(var(--v-theme-surface), 0.6);
+  border-radius: 8px;
+  border: 1.5px dashed rgba(var(--v-border-color), 0.3);
+  cursor: pointer;
+  overflow: hidden;
+  transition:
+    border-color 0.15s,
+    background-color 0.15s;
+}
+
+.stage-holder-slot:hover {
+  border-color: rgba(var(--v-theme-primary), 0.4);
+  background: rgba(var(--v-theme-primary), 0.04);
+}
+
+.stage-holder-slot--selected {
+  border-style: solid;
+  border-color: rgb(var(--v-theme-primary));
+  background: rgba(var(--v-theme-primary), 0.06);
+}
+
+.spool-mini {
+  display: flex;
+  align-items: stretch;
+  background: rgb(var(--v-theme-surface));
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.spool-mini-accent {
+  width: 4px;
+  flex-shrink: 0;
 }
 </style>

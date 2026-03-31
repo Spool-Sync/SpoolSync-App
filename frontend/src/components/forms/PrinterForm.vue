@@ -62,6 +62,18 @@
             class="mb-2"
           />
         </template>
+
+        <v-divider class="my-3" />
+
+        <v-text-field
+          v-model="formData.cameraUrl"
+          label="Camera Stream URL (optional)"
+          placeholder="rtsp://admin:password@192.168.1.100/stream"
+          variant="outlined"
+          density="compact"
+          prepend-inner-icon="mdi-camera"
+          clearable
+        />
       </v-form>
     </v-card-text>
     <v-card-actions class="pa-4 pt-0">
@@ -90,6 +102,7 @@ const formData = reactive({
   name: props.printer?.name || '',
   type: props.printer?.type || '',
   connectionDetails: { ...(props.printer?.connectionDetails || {}) },
+  cameraUrl: props.printer?.cameraUrl || '',
 });
 
 const selectedIntegration = computed(() =>

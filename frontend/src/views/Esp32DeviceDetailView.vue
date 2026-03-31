@@ -145,12 +145,15 @@
         {{ item.currentWeight_g != null ? Math.round(item.currentWeight_g) + ' g' : '—' }}
       </template>
       <template #item.associatedSpool="{ item }">
-        <router-link v-if="item.associatedSpool" :to="`/spools/${item.associatedSpool.spoolId}`"
-          class="text-decoration-none">
-          <v-chip size="small" variant="tonal">
-            {{ item.associatedSpool.filamentType?.brand }} {{ item.associatedSpool.filamentType?.name }}
-          </v-chip>
-        </router-link>
+        <v-chip
+          v-if="item.associatedSpool"
+          size="small"
+          variant="tonal"
+          style="cursor:pointer"
+          @click="uiStore.openSpoolDetail(item.associatedSpool.spoolId)"
+        >
+          {{ item.associatedSpool.filamentType?.brand }} {{ item.associatedSpool.filamentType?.name }}
+        </v-chip>
         <span v-else class="text-medium-emphasis">—</span>
       </template>
       <template #item.actions="{ item }">
@@ -196,11 +199,13 @@ import { ref, onMounted } from 'vue';
 import { useRoute } from 'vue-router';
 import { useEsp32DeviceStore } from '@/store/esp32Devices';
 import { useSpoolHolderStore } from '@/store/spoolHolders';
+import { useUiStore } from '@/store/ui';
 import SpoolHolderForm from '@/components/forms/SpoolHolderForm.vue';
 
 const route = useRoute();
 const deviceStore = useEsp32DeviceStore();
 const holderStore = useSpoolHolderStore();
+const uiStore = useUiStore();
 
 const device = ref(null);
 const channels = ref([]);

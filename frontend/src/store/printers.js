@@ -7,6 +7,8 @@ export const usePrinterStore = defineStore('printers', () => {
   const loading = ref(false);
   const error = ref(null);
   const integrationTypes = ref([]);
+  // Per-printer file lists, keyed by printerId
+  const printerFilesMap = ref({});
 
   async function fetchPrinters() {
     loading.value = true;
@@ -112,6 +114,93 @@ export const usePrinterStore = defineStore('printers', () => {
     return data;
   }
 
+  async function listPrinterFiles(printerId) {
+    const { data } = await apiClient.get(`/printers/${printerId}/printer-files`);
+    return data;
+  }
+
+  async function startPrinterFilePrint(printerId, filename) {
+    const { data } = await apiClient.post(`/printers/${printerId}/printer-files/print`, { filename });
+    return data;
+  }
+
+  async function deletePrinterFile(printerId, filePath) {
+    const { data } = await apiClient.delete(`/printers/${printerId}/printer-files`, { params: { path: filePath } });
+    return data;
+  }
+
+  async function flashFirmwareFile(printerId, filename) {
+    const { data } = await apiClient.post(`/printers/${printerId}/printer-files/flash`, { filename });
+    return data;
+  }
+
+  async function getFirmwareSettings(printerId) {
+    const { data } = await apiClient.get(`/printers/${printerId}/settings`);
+    return data;
+  }
+
+  async function updateFirmwareSettings(printerId, settings) {
+    const { data } = await apiClient.put(`/printers/${printerId}/settings`, settings);
+    return data;
+  }
+
+  async function firmwareFilamentLoad(printerId, tool) {
+    const { data } = await apiClient.post(`/printers/${printerId}/filament/load`, { tool });
+    return data;
+  }
+
+  async function firmwareFilamentUnload(printerId, tool) {
+    const { data } = await apiClient.post(`/printers/${printerId}/filament/unload`, { tool });
+    return data;
+  }
+
+  async function firmwareFilamentChange(printerId, tool, replace = false) {
+    const { data } = await apiClient.post(`/printers/${printerId}/filament/change`, { tool, replace });
+    return data;
+  }
+
+  async function updateTimelapseConfig(printerId, config) {
+    const { data } = await apiClient.put(`/printers/${printerId}/timelapse-config`, config);
+    handlePrinterUpdated(data);
+    return data;
+  }
+
+  async function fetchTimelapseVideos(printerId) {
+    const { data } = await apiClient.get(`/printers/${printerId}/timelapse`);
+    return data;
+  }
+
+  async function fetchAllTimelapses(printerId = null) {
+    const params = printerId ? { printerId } : {};
+    const { data } = await apiClient.get('/printers/timelapse', { params });
+    return data;
+  }
+
+  async function deleteTimelapse(printerId, jobId) {
+    await apiClient.delete(`/printers/${printerId}/timelapse/${jobId}`);
+  }
+
+  async function pauseJob(printerId) {
+    const { data } = await apiClient.post(`/printers/${printerId}/job/pause`);
+    return data;
+  }
+  async function resumeJob(printerId) {
+    const { data } = await apiClient.post(`/printers/${printerId}/job/resume`);
+    return data;
+  }
+  async function stopJob(printerId) {
+    const { data } = await apiClient.delete(`/printers/${printerId}/job`);
+    return data;
+  }
+  async function getTuneState(printerId) {
+    const { data } = await apiClient.get(`/printers/${printerId}/tune`);
+    return data;
+  }
+  async function applyTune(printerId, params) {
+    const { data } = await apiClient.put(`/printers/${printerId}/tune`, params);
+    return data;
+  }
+
   async function fetchIntegrationTypes() {
     const { data } = await apiClient.get('/integrations/types');
     integrationTypes.value = data;
@@ -151,5 +240,10 @@ export const usePrinterStore = defineStore('printers', () => {
     printers.value = printers.value.filter((p) => p.printerId !== printerId);
   }
 
-  return { printers, loading, error, integrationTypes, fetchPrinters, fetchPrinter, createPrinter, updatePrinter, deletePrinter, syncStatus, setSpoolHolderCount, configureHolder, assignSpool, removeSpool, fetchPrintJobs, reloadFilaments, stageSpool, clearStagedSpool, beginReload, setLeds, stopLeds, fetchIntegrationTypes, getIntegrationType, handleStatusUpdate, handleJobUpdate, handlePrinterCreated, handlePrinterUpdated, handlePrinterDeleted };
+  function handlePrinterFilesUpdated({ printerId, files }) {
+    if (!printerId || !Array.isArray(files)) return;
+    printerFilesMap.value[printerId] = files;
+  }
+
+  return { printers, loading, error, integrationTypes, printerFilesMap, fetchPrinters, fetchPrinter, createPrinter, updatePrinter, deletePrinter, syncStatus, setSpoolHolderCount, configureHolder, assignSpool, removeSpool, fetchPrintJobs, reloadFilaments, stageSpool, clearStagedSpool, beginReload, setLeds, stopLeds, listPrinterFiles, startPrinterFilePrint, deletePrinterFile, flashFirmwareFile, getFirmwareSettings, updateFirmwareSettings, firmwareFilamentLoad, firmwareFilamentUnload, firmwareFilamentChange, updateTimelapseConfig, fetchTimelapseVideos, fetchAllTimelapses, deleteTimelapse, pauseJob, resumeJob, stopJob, getTuneState, applyTune, fetchIntegrationTypes, getIntegrationType, handleStatusUpdate, handleJobUpdate, handlePrinterCreated, handlePrinterUpdated, handlePrinterDeleted, handlePrinterFilesUpdated };
 });

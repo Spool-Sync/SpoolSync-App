@@ -12,7 +12,7 @@
     rounded="xl"
     hover
     @update:options="onOptions"
-    @click:row="(_event, { item }) => $router.push(`/spools/${item.spoolId}`)"
+    @click:row="(_event, { item }) => $emit('edit', item)"
   >
     <template #group-header="{ item, columns, toggleGroup, isGroupOpen }">
       <tr class="cursor-pointer" @click="toggleGroup(item)">
@@ -180,10 +180,10 @@
         </template>
       </v-tooltip>
       <v-btn
-        icon="mdi-pencil"
+        icon="mdi-information-outline"
         size="small"
         variant="text"
-        @click.stop="$emit('edit', item)"
+        @click.stop="uiStore.openSpoolDetail(item.spoolId)"
       />
       <v-btn
         icon="mdi-delete"
@@ -200,6 +200,9 @@
 import { computed } from "vue";
 import { useDisplay } from "vuetify";
 import { spoolStatusColor } from "@/utils/spoolStatus";
+import { useUiStore } from "@/store/ui";
+
+const uiStore = useUiStore();
 
 const props = defineProps({
   spools: { type: Array, default: () => [] },
@@ -208,6 +211,8 @@ const props = defineProps({
   page: { type: Number, default: 1 },
   itemsPerPage: { type: Number, default: 25 },
   groupBy: { type: String, default: "none" },
+  draggable: { type: Boolean, default: false },
+  dragSpoolId: { type: String, default: null },
 });
 const emit = defineEmits([
   "edit",
@@ -215,6 +220,8 @@ const emit = defineEmits([
   "mark-spent",
   "refill",
   "update:options",
+  "spool-dragstart",
+  "spool-dragend",
 ]);
 
 const { smAndDown } = useDisplay();
@@ -244,7 +251,20 @@ const tableGroupBy = computed(() => {
 });
 
 function rowProps({ item }) {
-  return item.status === "SPENT" ? { style: "opacity: 0.6" } : {};
+  const spent = item.status === "SPENT";
+  const dragging = props.draggable && props.dragSpoolId === item.spoolId;
+  return {
+    ...(spent && { style: "opacity: 0.6" }),
+    ...(dragging && { class: "spool-row--dragging" }),
+    ...(props.draggable && {
+      draggable: true,
+      onDragstart: (event) => {
+        event.dataTransfer.effectAllowed = "move";
+        emit("spool-dragstart", { spool: item });
+      },
+      onDragend: () => emit("spool-dragend"),
+    }),
+  };
 }
 
 function onOptions({ page, itemsPerPage, sortBy }) {
@@ -290,3 +310,10 @@ function weightColor(spool) {
   return "error";
 }
 </script>
+
+<style scoped>
+:deep(.spool-row--dragging) {
+  opacity: 0.4;
+  cursor: grabbing;
+}
+</style>

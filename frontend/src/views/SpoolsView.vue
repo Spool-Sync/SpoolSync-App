@@ -23,6 +23,7 @@
     <v-tabs v-model="activeTab" class="mb-4" density="compact">
       <v-tab value="spools" prepend-icon="mdi-movie-roll">Spools</v-tab>
       <v-tab value="summary" prepend-icon="mdi-clipboard-list-outline">Total</v-tab>
+      <v-tab value="custom" prepend-icon="mdi-flask-outline">Custom Filaments</v-tab>
     </v-tabs>
 
     <v-tabs-window v-model="activeTab">
@@ -172,15 +173,40 @@
             />
           </div>
 
-          <!-- ── Right: printer sidebar ─────────────────────────────────── -->
+          <!-- ── Right: printer sidebar (hidden on small screens or by user) ── -->
           <PrinterSidebar
+            v-if="!smAndDown && showSidebar"
             :drag-spool-id="dragSpoolId"
             :drag-from="dragFrom"
             @drop-holder="onDropHolder"
             @spool-dragstart="onSidebarDragStart"
             @spool-dragend="onDragEnd"
+            @close="toggleSidebar"
           />
+
+          <!-- Collapsed sidebar tab -->
+          <div
+            v-else-if="!smAndDown"
+            class="sidebar-collapsed"
+          >
+            <v-tooltip text="Show printer sidebar" location="left">
+              <template #activator="{ props: tip }">
+                <v-btn
+                  v-bind="tip"
+                  variant="tonal"
+                  size="small"
+                  icon="mdi-printer-3d"
+                  @click="toggleSidebar"
+                />
+              </template>
+            </v-tooltip>
+          </div>
         </div>
+      </v-tabs-window-item>
+
+      <!-- ── Custom filaments tab ──────────────────────────────────────── -->
+      <v-tabs-window-item value="custom">
+        <CustomFilamentsTab />
       </v-tabs-window-item>
 
       <!-- ── Summary tab ────────────────────────────────────────────────── -->
@@ -315,12 +341,14 @@
 
 <script setup>
 import { ref, computed, watch, onMounted } from 'vue';
+import { useDisplay } from 'vuetify';
 import { useRoute, useRouter } from 'vue-router';
 import SpoolTable from '@/components/tables/SpoolTable.vue';
 import SpoolForm from '@/components/forms/SpoolForm.vue';
 import IngestSpoolDialog from '@/components/dialogs/IngestSpoolDialog.vue';
 import RefillSpoolDialog from '@/components/dialogs/RefillSpoolDialog.vue';
 import PrinterSidebar from '@/components/PrinterSidebar.vue';
+import CustomFilamentsTab from '@/components/CustomFilamentsTab.vue';
 import { useSpoolStore } from '@/store/spools';
 import { useStorageLocationStore } from '@/store/storageLocations';
 import { usePrinterStore } from '@/store/printers';
@@ -333,6 +361,13 @@ const spoolStore = useSpoolStore();
 const locationStore = useStorageLocationStore();
 const printerStore = usePrinterStore();
 const authStore = useAuthStore();
+const { smAndDown } = useDisplay();
+
+// ── Sidebar visibility ─────────────────────────────────────────────────────────
+const showSidebar = computed(() => authStore.preferences.showPrinterSidebar ?? true);
+function toggleSidebar() {
+  authStore.updatePreferences({ showPrinterSidebar: !showSidebar.value });
+}
 
 // ── Tab state ─────────────────────────────────────────────────────────────────
 const activeTab = ref('spools');
@@ -512,9 +547,27 @@ function debouncedLoad() {
   searchTimer = setTimeout(() => { page.value = 1; loadPage(); }, 350);
 }
 
+async function refreshFilters() {
+  const filters = await spoolStore.fetchFilters({
+    ...(materialFilter.value && { material: materialFilter.value }),
+    ...(colorFilter.value && { color: colorFilter.value }),
+    ...(locationFilter.value && { locationId: locationFilter.value }),
+    ...(showSpent.value && { includeSpent: 'true' }),
+  });
+  availableMaterials.value = filters.materials;
+  const seen = new Set();
+  availableColors.value = filters.colors.filter(c => {
+    if (seen.has(c.color)) return false;
+    seen.add(c.color);
+    return true;
+  });
+  if (filters.locations) availableLocations.value = filters.locations;
+}
+
 function resetAndLoad() {
   page.value = 1;
   loadPage();
+  refreshFilters();
 }
 
 async function loadPage() {
@@ -636,21 +689,13 @@ onMounted(async () => {
   sortBy.value    = authStore.preferences.spoolSortBy    ?? 'createdAt';
   sortOrder.value = authStore.preferences.spoolSortOrder ?? 'desc';
 
-  const [, filters] = await Promise.all([
+  await Promise.all([
     loadPage(),
-    spoolStore.fetchFilters(),
+    refreshFilters(),
     locationStore.fetchLocations(),
     printerStore.fetchPrinters(),
     printerStore.fetchIntegrationTypes(),
   ]);
-  availableMaterials.value = filters.materials;
-  const seen = new Set();
-  availableColors.value = filters.colors.filter(c => {
-    if (seen.has(c.color)) return false;
-    seen.add(c.color);
-    return true;
-  });
-  availableLocations.value = locationStore.locations;
   spoolStore.fetchSpools();
 });
 
@@ -708,10 +753,19 @@ async function handleRefilled() {
   display: flex;
   gap: 16px;
   align-items: flex-start;
+  min-width: 0;
 }
 
 .spools-main-content {
   flex: 1;
   min-width: 0;
+  overflow-x: auto;
+}
+
+.sidebar-collapsed {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 2px;
 }
 </style>

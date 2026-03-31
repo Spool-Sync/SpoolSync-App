@@ -37,7 +37,10 @@ router.get('/oidc', async (req, res, next) => {
     const nonce = randomUUID();
 
     // Sign state + nonce into a short-lived cookie so we can verify the callback
-    const stateCookie = jwt.sign({ state, nonce }, process.env.JWT_SECRET, { expiresIn: '5m' });
+    const mobileRedirect = req.query.mobile_redirect
+      ? decodeURIComponent(req.query.mobile_redirect)
+      : null;
+    const stateCookie = jwt.sign({ state, nonce, mobileRedirect }, process.env.JWT_SECRET, { expiresIn: '5m' });
     res.cookie('oidc_state', stateCookie, {
       httpOnly: true,
       sameSite: 'lax',
@@ -76,9 +79,9 @@ router.get('/oidc/callback', async (req, res, next) => {
       return res.redirect('/login?error=oidc_failed');
     }
 
-    let cookieState, nonce;
+    let cookieState, nonce, mobileRedirect;
     try {
-      ({ state: cookieState, nonce } = jwt.verify(stateCookieToken, process.env.JWT_SECRET));
+      ({ state: cookieState, nonce, mobileRedirect } = jwt.verify(stateCookieToken, process.env.JWT_SECRET));
     } catch {
       res.clearCookie('oidc_state');
       return res.redirect('/login?error=oidc_failed');
@@ -140,6 +143,10 @@ router.get('/oidc/callback', async (req, res, next) => {
     );
 
     res.clearCookie('oidc_state');
+    if (mobileRedirect) {
+      const separator = mobileRedirect.includes('?') ? '&' : '?';
+      return res.redirect(`${mobileRedirect}${separator}token=${encodeURIComponent(appToken)}`);
+    }
     res.redirect(`/auth/callback?token=${encodeURIComponent(appToken)}`);
   } catch (err) {
     res.clearCookie('oidc_state');

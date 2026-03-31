@@ -1,0 +1,43 @@
+{
+  "name": "PrusaLink – SpoolSync Connect Server",
+  "id": "prusalink_connect_server",
+  "version": "1.0.0",
+  "description": "Prusa printer reporting directly to SpoolSync via the Prusa Connect protocol. The printer firmware mirrors its telemetry to SpoolSync alongside the regular Prusa Connect cloud — no custom firmware API routes required.",
+  "poll_mode": "push",
+  "api": {
+    "base_url": null,
+    "endpoints": {},
+    "authentication": {
+      "type": "connectProtocol",
+      "headers": ["Fingerprint", "Token"]
+    }
+  },
+  "connection_fields": [
+    {
+      "key": "fingerprint",
+      "label": "Device Fingerprint",
+      "type": "text",
+      "placeholder": "50-character hex fingerprint",
+      "required": false,
+      "hint": "Auto-populated during printer registration. 50-character hex string visible in the printer's Connect settings."
+    }
+  ],
+  "status_display_labels": {
+    "OPERATIONAL": "Idle",
+    "PRINTING": "Printing",
+    "PAUSED": "Paused",
+    "ERROR": "Error / Attention",
+    "OFFLINE": "Offline",
+    "UNKNOWN": "Unknown"
+  },
+  "capabilities": {
+    "supports_reload_command": false,
+    "push_mode": true
+  },
+  "features": ["set_ready", "file_print", "filament_match", "remote_control"],
+  "contributor": {
+    "name": "SpoolSync",
+    "github_username": "spoolsync",
+    "contributed_date": "2026-03-27"
+  }
+}

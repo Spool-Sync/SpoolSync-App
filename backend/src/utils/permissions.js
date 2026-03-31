@@ -64,6 +64,11 @@ export const PERMISSION_GROUPS = [
     label: 'Settings',
     permissions: ['settings:view', 'settings:edit'],
   },
+  {
+    group: 'files',
+    label: 'Print Files',
+    permissions: ['files:view', 'files:upload', 'files:delete', 'files:print'],
+  },
 ];
 
 export const ALL_PERMISSIONS = PERMISSION_GROUPS.flatMap((g) => g.permissions);

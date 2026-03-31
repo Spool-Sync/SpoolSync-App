@@ -76,6 +76,11 @@ export const websocketService = {
       });
     });
 
+    // ── Printer upload progress ────────────────────────────────────────────────
+    socket.on('printer:upload_progress', (data) => {
+      useUiStore().updatePrintUploadProgress(data);
+    });
+
     // ── Printers ──────────────────────────────────────────────────────────────
     socket.on('printer:status_update', (data) => {
       usePrinterStore().handleStatusUpdate(data);
@@ -95,6 +100,10 @@ export const websocketService = {
 
     socket.on('printer:deleted', (data) => {
       usePrinterStore().handlePrinterDeleted(data);
+    });
+
+    socket.on('printer:files_updated', (data) => {
+      usePrinterStore().handlePrinterFilesUpdated(data);
     });
 
     // Spool loaded/unloaded on a printer holder — refresh printer state so the
@@ -190,6 +199,14 @@ export const websocketService = {
 
   emit(event, data) {
     socket?.emit(event, data);
+  },
+
+  on(event, cb) {
+    socket?.on(event, cb);
+  },
+
+  off(event, cb) {
+    socket?.off(event, cb);
   },
 
   bufferLog(entry) {

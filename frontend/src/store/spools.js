@@ -29,9 +29,9 @@ export const useSpoolStore = defineStore('spools', () => {
     return data; // { items, total, page, pageSize }
   }
 
-  async function fetchFilters() {
-    const { data } = await apiClient.get('/spools/filters');
-    return data; // { materials, colors }
+  async function fetchFilters(params = {}) {
+    const { data } = await apiClient.get('/spools/filters', { params });
+    return data; // { materials, colors, locations }
   }
 
   async function fetchSpool(spoolId) {

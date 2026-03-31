@@ -111,6 +111,52 @@
             </v-btn>
           </v-card-actions>
         </v-card>
+
+        <!-- API Tokens -->
+        <v-card rounded="xl" class="mb-4">
+          <v-card-title class="pa-4 pb-1 d-flex align-center gap-2">
+            <v-icon color="primary">mdi-key-chain</v-icon>
+            API Tokens
+          </v-card-title>
+          <v-card-subtitle class="px-4 pb-2 text-medium-emphasis">
+            Long-lived tokens for external integrations. Each token is shown once on creation.
+          </v-card-subtitle>
+          <v-card-text class="pa-0">
+            <v-table v-if="apiTokens.length" density="compact">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Prefix</th>
+                  <th>Last Used</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="t in apiTokens" :key="t.tokenId">
+                  <td class="text-body-2">{{ t.name }}</td>
+                  <td><code class="text-caption">{{ t.prefix }}…</code></td>
+                  <td class="text-body-2 text-medium-emphasis">{{ t.lastUsedAt ? new Date(t.lastUsedAt).toLocaleDateString() : 'Never' }}</td>
+                  <td class="text-right">
+                    <v-btn
+                      size="x-small"
+                      variant="text"
+                      color="error"
+                      icon="mdi-delete-outline"
+                      @click="revokeToken(t.tokenId)"
+                    />
+                  </td>
+                </tr>
+              </tbody>
+            </v-table>
+            <div v-else class="px-4 py-3 text-body-2 text-medium-emphasis">
+              No API tokens yet.
+            </div>
+          </v-card-text>
+          <v-card-actions class="pa-4 pt-2">
+            <v-spacer />
+            <v-btn color="primary" prepend-icon="mdi-plus" @click="showCreateTokenDialog = true">Create Token</v-btn>
+          </v-card-actions>
+        </v-card>
       </v-col>
 
       <v-col cols="12" md="6">
@@ -286,6 +332,54 @@
       </v-col>
     </v-row>
   </div>
+
+  <!-- Create API Token dialog -->
+  <v-dialog v-model="showCreateTokenDialog" max-width="480" @after-leave="newTokenName = ''; createdTokenValue = null">
+    <v-card rounded="xl">
+      <v-card-title class="pa-4 pb-2 d-flex align-center gap-2">
+        <v-icon color="primary">mdi-key-plus</v-icon>
+        Create API Token
+      </v-card-title>
+
+      <v-card-text v-if="!createdTokenValue">
+        <v-text-field
+          v-model="newTokenName"
+          label="Token name"
+          placeholder="e.g. Home Assistant, Bambu sync"
+          variant="outlined"
+          density="compact"
+          autofocus
+          @keydown.enter="createToken"
+        />
+      </v-card-text>
+
+      <v-card-text v-else>
+        <v-alert type="warning" variant="tonal" density="compact" class="mb-3">
+          Copy this token now — it will not be shown again.
+        </v-alert>
+        <v-card variant="tonal" color="surface-variant" rounded="lg">
+          <v-card-text class="pa-3">
+            <div class="d-flex align-center gap-2">
+              <code class="text-body-2 flex-grow-1" style="word-break: break-all; font-size: 0.78rem">{{ createdTokenValue }}</code>
+              <v-btn
+                :icon="tokenCopied ? 'mdi-check' : 'mdi-content-copy'"
+                :color="tokenCopied ? 'success' : undefined"
+                size="x-small"
+                variant="text"
+                @click="copyCreatedToken"
+              />
+            </div>
+          </v-card-text>
+        </v-card>
+      </v-card-text>
+
+      <v-card-actions class="pa-4 pt-0">
+        <v-spacer />
+        <v-btn variant="text" @click="showCreateTokenDialog = false">{{ createdTokenValue ? 'Done' : 'Cancel' }}</v-btn>
+        <v-btn v-if="!createdTokenValue" color="primary" :disabled="!newTokenName.trim()" :loading="creatingToken" @click="createToken">Create</v-btn>
+      </v-card-actions>
+    </v-card>
+  </v-dialog>
 </template>
 
 <script setup>
@@ -342,6 +436,55 @@ async function saveScalePrefs() {
   await authStore.updatePreferences({ defaultScaleId: defaultScaleId.value, autoOpenOnScale: autoOpenOnScale.value });
   uiStore.notify({ message: 'Scale preferences saved', type: 'success' });
 }
+// ── API Tokens ────────────────────────────────────────────────────────────────
+const apiTokens = ref([]);
+const showCreateTokenDialog = ref(false);
+const newTokenName = ref('');
+const createdTokenValue = ref(null);
+const creatingToken = ref(false);
+const tokenCopied = ref(false);
+
+async function loadTokens() {
+  try {
+    const { data } = await apiClient.get('/api-tokens');
+    apiTokens.value = data;
+  } catch {
+    // non-fatal — section simply stays empty
+  }
+}
+
+async function createToken() {
+  if (!newTokenName.value.trim() || creatingToken.value) return;
+  creatingToken.value = true;
+  try {
+    const { data } = await apiClient.post('/api-tokens', { name: newTokenName.value.trim() });
+    createdTokenValue.value = data.token;
+    await loadTokens();
+  } catch {
+    uiStore.notify({ message: 'Failed to create token', type: 'error' });
+    showCreateTokenDialog.value = false;
+  } finally {
+    creatingToken.value = false;
+  }
+}
+
+async function revokeToken(tokenId) {
+  try {
+    await apiClient.delete(`/api-tokens/${tokenId}`);
+    await loadTokens();
+    uiStore.notify({ message: 'Token revoked', type: 'success' });
+  } catch {
+    uiStore.notify({ message: 'Failed to revoke token', type: 'error' });
+  }
+}
+
+function copyCreatedToken() {
+  if (!createdTokenValue.value) return;
+  navigator.clipboard.writeText(createdTokenValue.value);
+  tokenCopied.value = true;
+  setTimeout(() => { tokenCopied.value = false; }, 2000);
+}
+
 const integrations = ref([]);
 const newPassword = ref('');
 const confirmPassword = ref('');
@@ -366,6 +509,7 @@ function copyCallbackUrl() {
 
 onMounted(async () => {
   esp32Store.fetchDevices();
+  loadTokens();
 
   fetch('/api/version').then(r => r.json()).then(data => {
     backendVersion.value = data.version || 'dev';

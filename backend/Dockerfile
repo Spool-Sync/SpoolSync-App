@@ -20,7 +20,7 @@ ENV NODE_ENV=production
 ARG APP_VERSION=dev
 ENV APP_VERSION=${APP_VERSION}
 
-RUN apk add --no-cache openssl
+RUN apk add --no-cache openssl ffmpeg
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma

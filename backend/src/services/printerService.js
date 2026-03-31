@@ -13,7 +13,18 @@ import {
   triggerFilamentUnload,
   triggerFilamentChange,
   configureSyslog,
+  fetchFilamentSensorState,
+  fetchFilamentState,
+  pushCatalogToFirmware,
+  sendSpoolSyncCredentials,
 } from './spoolSyncFirmwareService.js';
+import { generatePrinterToken } from './apiTokenService.js';
+import {
+  queueFilamentLoad,
+  queueFilamentUnload,
+  queueFilamentChange,
+} from './connectServerService.js';
+import * as timelapseService from './timelapseService.js';
 
 // PrusaLink integration types that might be running custom firmware.
 const UPGRADEABLE_TYPES = new Set(['prusalink']);
@@ -89,6 +100,20 @@ async function _runBuddyAutoConfig(printer) {
   if (syslogHost) {
     await configureSyslog(cd, syslogHost);
   }
+
+  // Generate a per-printer callback token and send it along with the SpoolSync
+  // server URL.  The printer stores these so it can authenticate callbacks to
+  // SpoolSync (e.g. when the user selects a spool from the catalog on the LCD).
+  const externalUrl = process.env.SPOOLSYNC_EXTERNAL_URL;
+  if (externalUrl) {
+    const printerToken = await generatePrinterToken(printer.printerId);
+    await sendSpoolSyncCredentials(cd, externalUrl, printerToken);
+  } else {
+    logger.warn('[printerService] SPOOLSYNC_EXTERNAL_URL not set — printer callback credentials not sent');
+  }
+
+  // The printer will pull its spool catalog from GET /api/v1/printer-callbacks/catalog
+  // on its own schedule — no push needed here.
 }
 
 /**
@@ -155,6 +180,12 @@ export async function remove(printerId) {
 export async function syncStatus(printerId) {
   let printer = await getById(printerId);
 
+  // Push-mode printers (connect_server) report their own status via /p/telemetry.
+  // Nothing to poll — return the current record so the polling loop can run staleness checks.
+  if (printer.connectMode === 'connect_server') {
+    return printer;
+  }
+
   // Opportunistically upgrade standard prusalink printers to prusalink_buddy
   // if we detect the custom firmware (throttled to once per 10 minutes).
   printer = await _maybeUpgradeToBuddy(printer);
@@ -193,7 +224,9 @@ export async function syncStatus(printerId) {
     let printingStartedAt = printer.printingStartedAt;
 
     // ── Transition: → PRINTING ────────────────────────────────────────────────
-    if (newStatus === 'PRINTING' && prevStatus !== 'PRINTING') {
+    // Exclude PAUSED→PRINTING (timelapse resume) so printingStartedAt stays stable
+    // as the timelapse session key for the whole print.
+    if (newStatus === 'PRINTING' && prevStatus !== 'PRINTING' && prevStatus !== 'PAUSED') {
       printingStartedAt = new Date();
       // Snapshot start weights for all associated spools
       for (const holder of printer.spoolHolders) {
@@ -231,7 +264,7 @@ export async function syncStatus(printerId) {
             printerId,
             spoolId: spool.spoolId,
             filamentUsed_g: filamentUsed,
-            fileName: typeof jobDetails === 'object' ? (jobDetails?.fileName ?? null) : null,
+            fileName: typeof jobDetails === 'object' ? (jobDetails?.fileName ?? jobDetails?.storagePath ?? null) : null,
             startedAt: jobStartedAt,
             completedAt: new Date(),
           },
@@ -250,6 +283,27 @@ export async function syncStatus(printerId) {
       }
 
       printingStartedAt = null;
+    }
+
+    // ── Timelapse: compile on any print-end transition (normal OR interrupted) ──
+    // Covers: PRINTING→OPERATIONAL (normal finish), PRINTING→ERROR (failure/cancel),
+    //         PAUSED→ERROR/OPERATIONAL (interrupted while paused for a timelapse frame).
+    const PRINT_ENDED_STATES = new Set(['OPERATIONAL', 'UNKNOWN', 'OFFLINE', 'ERROR']);
+    const prevWasPrinting = prevStatus === 'PRINTING' || prevStatus === 'PAUSED';
+    if (prevWasPrinting && PRINT_ENDED_STATES.has(newStatus)) {
+      const tlCfg = printer.timelapseConfig;
+      if (tlCfg?.frameCount > 0 && tlCfg?.currentJobId) {
+        const jobId = tlCfg.currentJobId;
+        // Compile asynchronously — don't block the sync cycle
+        timelapseService.compileVideo(printerId, jobId)
+          .then(() => logger.info(`[timelapse] Video compiled for printer ${printerId} job ${jobId}`))
+          .catch((err) => logger.error(`[timelapse] Video compile failed for ${printerId}: ${err.message}`));
+        // Reset frame counter so a subsequent print starts clean
+        prisma.printer.update({
+          where: { printerId },
+          data: { timelapseConfig: { ...tlCfg, frameCount: 0, currentJobId: null } },
+        }).catch(() => {});
+      }
     }
 
     const updated = await prisma.printer.update({
@@ -377,7 +431,7 @@ export async function assignSpoolToHolder(spoolHolderId, spoolId, force = false)
   // Clear this slot from wherever the new spool currently lives
   const prev = await prisma.spoolHolder.findFirst({
     where: { associatedSpoolId: spoolId },
-    select: { spoolHolderId: true },
+    select: { spoolHolderId: true, attachedPrinterId: true },
   });
   if (prev) {
     await prisma.spoolHolder.update({
@@ -394,21 +448,36 @@ export async function assignSpoolToHolder(spoolHolderId, spoolId, force = false)
   const updated = await getById(holder.attachedPrinterId);
   getIO()?.emit('printer:updated', updated);
 
+  // If the spool moved from a different printer, notify that printer's clients too
+  // so the frontend store removes it and doesn't show the spool on two printers.
+  if (prev?.attachedPrinterId && prev.attachedPrinterId !== holder.attachedPrinterId) {
+    const prevPrinter = await getById(prev.attachedPrinterId);
+    if (prevPrinter) getIO()?.emit('printer:updated', prevPrinter);
+  }
+
   // Push filament type to firmware if the integration supports it (non-fatal).
   if (updated.features?.includes('filament_push')) {
     const spool = updated.spoolHolders.find(h => h.spoolHolderId === spoolHolderId);
     const toolIndex = spool?.slotIndex ?? -1;
     if (toolIndex >= 0) {
-      // If SpoolSync had no spool assigned to this slot, the printer's physical
-      // filament sensor might still detect filament that was loaded outside of
-      // SpoolSync. Pre-unload so the slot is clear before the new filament type
-      // is pushed and a physical load is triggered by the user.
-      // M702 checks the sensor internally and exits cleanly if nothing is loaded.
+      // If SpoolSync had no spool assigned to this slot, check the filament
+      // sensor before triggering an unload. Skip the unload only when the
+      // sensor positively confirms no filament is present; otherwise fall back
+      // to the safe default of sending M702 (which exits cleanly if empty).
       if (!holder.associatedSpoolId) {
-        await triggerFilamentUnload(updated.connectionDetails, toolIndex, null);
+        const sensorMap = await fetchFilamentSensorState(updated.connectionDetails);
+        const sensorHasFilament = sensorMap?.[toolIndex];
+        if (sensorHasFilament !== false) {
+          await triggerFilamentUnload(updated.connectionDetails, toolIndex, null);
+        }
       }
       if (spool?.associatedSpool?.filamentType) {
-        await pushFilamentToFirmware(updated.connectionDetails, toolIndex, spool.associatedSpool.filamentType);
+        await pushFilamentToFirmware(
+          updated.connectionDetails,
+          toolIndex,
+          spool.associatedSpool.filamentType,
+          spool.associatedSpool.spoolId,
+        );
       }
     }
   }
@@ -552,12 +621,14 @@ export async function clearStagedSpool(spoolHolderId) {
   return printer;
 }
 
-// Begin a sequential filament reload for all staged slots on a buddy printer.
+// Begin a sequential filament reload for all staged slots.
+// Supports both buddy printers (filament_reload feature) and connect_server printers.
 // Returns the printer immediately (reload runs in the background).
 export async function beginReload(printerId) {
   const printer = await getById(printerId);
-  if (!printer.features?.includes('filament_reload')) {
-    const err = new Error('This printer does not support the filament_reload feature');
+  const isConnect = printer.connectMode === 'connect_server';
+  if (!printer.features?.includes('filament_reload') && !isConnect) {
+    const err = new Error('This printer does not support the filament reload feature');
     err.statusCode = 400;
     throw err;
   }
@@ -595,12 +666,28 @@ export async function beginReload(printerId) {
 
 async function _runReloadQueue(printerId, queue) {
   try {
+    const printerForSensor = await getById(printerId);
+    const isConnect = printerForSensor.connectMode === 'connect_server';
+
+    // Fetch filament sensor state for buddy printers so each slot can make an
+    // accurate replace/load decision. Not available for connect_server — fall back
+    // to the DB association state.
+    const sensorMap = isConnect
+      ? null
+      : await fetchFilamentSensorState(printerForSensor?.connectionDetails);
+
     for (const { holder, toolIndex } of queue) {
       const ft = holder.stagedSpool?.filamentType;
       const doneIndex = queue.findIndex(q => q.holder.spoolHolderId === holder.spoolHolderId);
 
       // Capture replace flag BEFORE commit so it's available for progressState and firmware call.
-      const replace = !!holder.associatedSpoolId;
+      // Prefer the live sensor reading over the DB state: if the sensor says the slot is
+      // empty, there is nothing to unload even though associatedSpoolId is set in the DB.
+      // Fall back to the DB state when the sensor is unavailable (null / unknown).
+      const sensorHasFilament = sensorMap?.[toolIndex];
+      const replace = (sensorHasFilament !== null && sensorHasFilament !== undefined)
+        ? sensorHasFilament
+        : !!holder.associatedSpoolId;
       const isUnload = holder.stagedEmpty;
 
       // Update progress state with full filament details for the banner UI.
@@ -627,17 +714,16 @@ async function _runReloadQueue(printerId, queue) {
 
       if (isUnload) {
         // Staged-empty: physically unload filament and clear the slot assignment.
-        // removeSpoolFromHolder handles the firmware unload + pushing null to firmware.
         await removeSpoolFromHolder(holder.spoolHolderId, true);
         await prisma.spoolHolder.update({
           where: { spoolHolderId: holder.spoolHolderId },
           data: { stagedEmpty: false },
         });
+        if (isConnect) {
+          await queueFilamentUnload(printerId, toolIndex);
+        }
       } else {
         // Commit: promote stagedSpoolId → associatedSpoolId.
-        // Use assignSpoolToHolder (force=true) so it correctly clears any previous
-        // holder association for this spool (handles the @unique constraint on associatedSpoolId).
-        // assignSpoolToHolder also pushes the filament type to firmware.
         await assignSpoolToHolder(holder.spoolHolderId, holder.stagedSpoolId, true);
 
         // Clear the staged pointer now that we've committed.
@@ -646,12 +732,23 @@ async function _runReloadQueue(printerId, queue) {
           data: { stagedSpoolId: null },
         });
 
-        // Trigger firmware filament change:
-        //   XL (replace=true)  → M1600: full unload + load with nozzle heating
-        //   XL (replace=false) → M701:  load into empty slot with preheat
-        //   MMU (any)          → M704:  preload to FINDA (replace flag ignored by firmware)
-        const cd = progPrinter.connectionDetails;
-        await triggerFilamentChange(cd, toolIndex, replace);
+        if (isConnect) {
+          // Queue the appropriate G-code via the Connect command queue.
+          // replace=true → M600 (filament change, works with or without filament)
+          // replace=false → M701 (load into empty slot)
+          if (replace) {
+            await queueFilamentChange(printerId, toolIndex);
+          } else {
+            await queueFilamentLoad(printerId, toolIndex);
+          }
+        } else {
+          // Buddy firmware: trigger physical filament change via direct HTTP.
+          //   XL (replace=true)  → M1600: full unload + load with nozzle heating
+          //   XL (replace=false) → M701:  load into empty slot with preheat
+          //   MMU (any)          → M704:  preload to FINDA
+          const cd = progPrinter.connectionDetails;
+          await triggerFilamentChange(cd, toolIndex, replace);
+        }
       }
 
       // Emit incremental progress
@@ -714,4 +811,76 @@ export async function getPrintJobs(printerId) {
     orderBy: { completedAt: 'desc' },
     take: 50,
   });
+}
+
+/**
+ * Push the active spool catalog to a buddy printer's firmware.
+ * Fetches all ACTIVE spools and formats them compactly for the printer UI's
+ * Manufacturer → Material → Color browser.  Non-fatal — failure is logged.
+ */
+export async function pushCatalog(printerId) {
+  const printer = await getById(printerId);
+  if (!isBuddyPrinter(printer)) return;
+
+  const spools = await prisma.spool.findMany({
+    where: { status: 'ACTIVE' },
+    include: { filamentType: true },
+    orderBy: [
+      { filamentType: { brand: 'asc' } },
+      { filamentType: { material: 'asc' } },
+      { filamentType: { colorHex: 'asc' } },
+    ],
+  });
+
+  await pushCatalogToFirmware(printer.connectionDetails, spools);
+}
+
+/**
+ * Sync per-slot spool IDs from the printer firmware back to the SpoolSync DB.
+ * Called periodically so that spool selections made on the printer UI (catalog
+ * browser) are reflected in SpoolSync without any manual action.
+ *
+ * Logic:
+ *   - If firmware slot has a spool_id not matching the DB → update DB assignment.
+ *   - If firmware slot has no spool_id → leave DB as-is (manual load, untracked).
+ */
+export async function syncSlotSpoolIds(printerId) {
+  const printer = await getById(printerId);
+  if (!isBuddyPrinter(printer)) return;
+
+  const toolStates = await fetchFilamentState(printer.connectionDetails);
+  if (!toolStates) return;
+
+  for (const { tool, spool_id: firmwareSpoolId } of toolStates) {
+    if (!firmwareSpoolId) continue; // untracked slot — leave DB alone
+
+    const holder = printer.spoolHolders.find(h => h.slotIndex === tool);
+    if (!holder) continue;
+
+    if (holder.associatedSpoolId === firmwareSpoolId) continue; // already in sync
+
+    // Verify the referenced spool exists in our DB before assigning.
+    const spool = await prisma.spool.findUnique({
+      where: { spoolId: firmwareSpoolId },
+      select: { spoolId: true },
+    });
+    if (!spool) {
+      logger.warn(`[printerService] syncSlotSpoolIds: firmware slot ${tool} references unknown spool ${firmwareSpoolId} — ignoring`);
+      continue;
+    }
+
+    // Remove the spool from any other holder it was in first.
+    await prisma.spoolHolder.updateMany({
+      where: { associatedSpoolId: firmwareSpoolId, NOT: { spoolHolderId: holder.spoolHolderId } },
+      data: { associatedSpoolId: null },
+    });
+
+    await prisma.spoolHolder.update({
+      where: { spoolHolderId: holder.spoolHolderId },
+      data: { associatedSpoolId: firmwareSpoolId },
+    });
+
+    logger.info(`[printerService] syncSlotSpoolIds: printer=${printerId} slot=${tool} → spool ${firmwareSpoolId} (selected on printer)`);
+    getIO()?.emit('printer:updated', await getById(printerId));
+  }
 }

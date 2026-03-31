@@ -1,357 +1,1398 @@
 <template>
   <div>
-    <div class="d-flex align-center mb-4">
+    <!-- Header -->
+    <div class="d-flex align-center mb-4 gap-2">
       <v-btn icon="mdi-arrow-left" variant="text" @click="$router.back()" />
-      <h1 class="text-h5 font-weight-bold ml-2">{{ printer?.name ?? 'Printer Detail' }}</h1>
+      <h1 class="text-h5 font-weight-bold ml-1">
+        {{ printer?.name ?? "Printer Detail" }}
+      </h1>
       <v-spacer />
-      <v-btn
-        variant="tonal"
-        prepend-icon="mdi-sync"
-        :loading="syncing"
-        @click="handleSync"
-      >
-        Sync Status
-      </v-btn>
+      <template v-if="printer">
+        <v-btn
+          variant="icon"
+          prepend-icon="mdi-pencil"
+          class="mr-2"
+          @click="editDialog = true"
+        ></v-btn>
+      </template>
     </div>
 
     <template v-if="printer">
-      <v-row>
-        <!-- Left: Status card + print job history -->
-        <v-col cols="12" md="4">
-          <PrinterStatusCard :printer="printer" class="mb-4" />
-
-          <!-- Print Job History -->
-          <v-card rounded="xl">
-            <v-card-title class="pa-4 pb-2 text-subtitle-1 font-weight-bold">Print History</v-card-title>
-            <v-card-text v-if="groupedPrintJobs.length === 0" class="text-center text-medium-emphasis py-4">
-              No print jobs recorded yet
-            </v-card-text>
-            <v-list v-else density="compact">
-              <template v-for="group in groupedPrintJobs" :key="group.key">
-                <v-list-item :subtitle="formatJobDate(group.completedAt)">
-                  <template #title>
-                    <span class="text-body-2 font-weight-bold">
-                      {{ group.fileName ?? 'Unknown file' }}
-                    </span>
-                  </template>
-                  <template #append>
-                    <span class="text-caption text-medium-emphasis">
-                      {{ Math.round(group.totalUsed_g) }}g total
-                    </span>
-                  </template>
-                </v-list-item>
-                <!-- Per-filament breakdown -->
-                <v-list-item
-                  v-for="job in group.jobs"
-                  :key="job.printJobId"
-                  class="pl-8"
-                  density="compact"
+      <!-- ── Hero ──────────────────────────────────────────────────────── -->
+      <v-row dense class="mb-4">
+        <!-- Camera / image -->
+        <v-col cols="12" md="7">
+          <div
+            class="hero-camera"
+            :class="`hero-camera--${printer.status.toLowerCase()}`"
+          >
+            <div v-if="printer.cameraUrl && cameraToken" class="camera-stream">
+              <img
+                :src="`/api/v1/printers/${printer.printerId}/camera?token=${cameraToken}`"
+                alt="Camera stream"
+                @error="cameraError = true"
+              />
+              <div v-if="cameraError" class="camera-error">
+                <v-icon size="36" color="error" class="mb-1"
+                  >mdi-camera-off</v-icon
                 >
-                  <template #prepend>
-                    <div
-                      class="rounded-circle mr-2 flex-shrink-0"
-                      :style="{
-                        width: '10px', height: '10px',
-                        background: job.spool?.filamentType?.colorHex || '#aaa',
-                      }"
-                    />
-                  </template>
-                  <template #title>
-                    <span class="text-caption">
-                      {{ job.spool?.filamentType?.brand }} {{ job.spool?.filamentType?.name ?? 'Unknown spool' }}
-                    </span>
-                  </template>
-                  <template #append>
-                    <v-chip v-if="job.filamentUsed_g != null" size="x-small" color="orange" variant="tonal">
-                      {{ Math.round(job.filamentUsed_g) }}g
-                    </v-chip>
-                  </template>
-                </v-list-item>
-                <v-divider class="my-1" />
-              </template>
-            </v-list>
-          </v-card>
+                <div class="text-caption text-medium-emphasis">
+                  Stream unavailable
+                </div>
+              </div>
+            </div>
+            <div v-else class="camera-placeholder">
+              <v-icon size="72" class="placeholder-icon">mdi-printer-3d</v-icon>
+              <div
+                v-if="printer.cameraUrl"
+                class="text-caption text-medium-emphasis mt-2"
+              >
+                <v-progress-circular
+                  size="14"
+                  width="2"
+                  indeterminate
+                  class="mr-1"
+                />Connecting…
+              </div>
+            </div>
+
+            <!-- Print progress pinned to bottom -->
+            <div
+              v-if="printer.status === 'PRINTING'"
+              class="print-progress-bar"
+            >
+              <v-progress-linear
+                :model-value="printer.currentJobDetails?.progress || 0"
+                color="primary"
+                height="4"
+                rounded
+              />
+            </div>
+          </div>
         </v-col>
 
-        <!-- Right: Spool holder slots -->
-        <v-col cols="12" md="8">
-          <v-card rounded="xl" class="mb-4">
-            <v-card-title class="pa-4 pb-2 d-flex align-center">
-              <span class="text-subtitle-1 font-weight-bold">Spool Holder Slots</span>
-              <v-spacer />
-              <!-- Begin Reload button: shown when any slots have a staged spool -->
-              <v-btn
-                v-if="hasStagedSlots"
-                size="small"
-                color="success"
-                variant="tonal"
-                prepend-icon="mdi-reload"
-                :loading="reloading"
-                class="mr-2"
-                @click="handleBeginReload"
-              >
-                Begin Reload
-              </v-btn>
-              <!-- Slot count editor: locked for buddy printers -->
-              <template v-if="!printer.features?.includes('filament_reload')">
-                <div class="d-flex align-center ga-2">
-                  <v-text-field
-                    v-model.number="holderCount"
-                    type="number"
-                    density="compact"
-                    variant="outlined"
-                    hide-details
-                    style="width: 80px"
-                    min="0"
-                    max="16"
-                  />
+        <!-- Printer info panel -->
+        <v-col cols="12" md="5">
+          <v-card rounded="xl" height="100%" class="d-flex flex-column">
+            <v-card-text class="flex-grow-1">
+              <!-- Status chips -->
+              <div class="d-flex flex-wrap ga-2 mb-4">
+                <PrinterStatusChip
+                  :status="printer.status"
+                  :printer-type="printer.type"
+                />
+                <v-chip
+                  v-if="printer.features?.includes('spoolsync_settings')"
+                  color="teal"
+                  variant="tonal"
+                  prepend-icon="mdi-link-variant"
+                  size="small"
+                >
+                  SpoolSync Active
+                </v-chip>
+              </div>
+
+              <div class="text-caption text-medium-emphasis mb-1">
+                {{ printer.type }}
+              </div>
+              <div class="d-flex flex-wrap ga-1 mb-4">
+                <v-chip
+                  v-if="printer.connectionDetails?.printerModel"
+                  size="x-small"
+                  variant="tonal"
+                  color="blue-grey"
+                  prepend-icon="mdi-printer-3d"
+                >
+                  {{ printer.connectionDetails.printerModel }}
+                </v-chip>
+                <v-chip
+                  v-if="printer.connectionDetails?.firmwareVersion || printer.connectionDetails?.firmware"
+                  size="x-small"
+                  variant="tonal"
+                  color="blue-grey"
+                  prepend-icon="mdi-chip"
+                >
+                  {{ printer.connectionDetails.firmwareVersion ?? printer.connectionDetails.firmware }}
+                </v-chip>
+                <v-chip
+                  v-if="printer.connectionDetails?.serialNumber"
+                  size="x-small"
+                  variant="tonal"
+                  color="blue-grey"
+                  prepend-icon="mdi-identifier"
+                >
+                  {{ printer.connectionDetails.serialNumber }}
+                </v-chip>
+              </div>
+
+              <!-- Current job -->
+              <template v-if="(printer.status === 'PRINTING' || printer.status === 'PAUSED') && printer.currentJobDetails">
+                <div class="text-caption text-medium-emphasis text-uppercase font-weight-bold mb-2 letter-spacing-wide">
+                  Current Job
+                </div>
+
+                <!-- Side-by-side: tall thumbnail left, details right -->
+                <div class="d-flex ga-3 align-stretch">
+
+                  <!-- Thumbnail -->
+                  <v-img
+                    v-if="printer.currentJobDetails.storagePath"
+                    :src="`/api/v1/printers/${printer.printerId}/files/thumbnail?path=${encodeURIComponent(printer.currentJobDetails.storagePath)}&token=${cameraToken}`"
+                    width="100"
+                    class="rounded flex-shrink-0 job-thumb"
+                    cover
+                  >
+                    <template #error><div class="job-thumb bg-surface-variant rounded" /></template>
+                  </v-img>
+                  <div v-else class="job-thumb bg-surface-variant rounded flex-shrink-0 d-flex align-center justify-center">
+                    <v-icon size="28" color="medium-emphasis">mdi-printer-3d</v-icon>
+                  </div>
+
+                  <!-- Details column -->
+                  <div class="flex-grow-1 d-flex flex-column justify-space-between" style="min-width:0">
+
+                    <!-- File name -->
+                    <div class="text-body-2 font-weight-medium text-truncate mb-1">
+                      {{ printer.currentJobDetails.fileName || "Unnamed job" }}
+                    </div>
+
+                    <!-- Temps -->
+                    <div class="d-flex flex-column ga-1 mb-1">
+                      <div v-if="printer.currentJobDetails.tempNozzle != null" class="job-stat">
+                        <v-icon size="13" color="orange" class="mr-1">mdi-thermometer</v-icon>
+                        <span class="text-caption">
+                          <strong>{{ printer.currentJobDetails.tempNozzle.toFixed(0) }}°</strong>
+                          <span class="text-medium-emphasis"> / {{ printer.currentJobDetails.targetNozzle?.toFixed(0) ?? '—' }}°</span>
+                          <span class="text-medium-emphasis ml-1">nozzle</span>
+                        </span>
+                      </div>
+                      <div v-if="printer.currentJobDetails.tempBed != null" class="job-stat">
+                        <v-icon size="13" color="deep-orange" class="mr-1">mdi-heat-wave</v-icon>
+                        <span class="text-caption">
+                          <strong>{{ printer.currentJobDetails.tempBed.toFixed(0) }}°</strong>
+                          <span class="text-medium-emphasis"> / {{ printer.currentJobDetails.targetBed?.toFixed(0) ?? '—' }}°</span>
+                          <span class="text-medium-emphasis ml-1">bed</span>
+                        </span>
+                      </div>
+                      <div v-if="printer.currentJobDetails.axisZ != null" class="job-stat">
+                        <v-icon size="13" color="blue" class="mr-1">mdi-arrow-up-bold</v-icon>
+                        <span class="text-caption">Z <strong>{{ printer.currentJobDetails.axisZ.toFixed(1) }}</strong> mm</span>
+                      </div>
+                      <div v-if="printer.currentJobDetails.speed != null && printer.currentJobDetails.speed !== 100" class="job-stat">
+                        <v-icon size="13" color="purple" class="mr-1">mdi-speedometer</v-icon>
+                        <span class="text-caption"><strong>{{ printer.currentJobDetails.speed }}%</strong> speed</span>
+                      </div>
+                      <div v-if="printer.currentJobDetails.flow != null && printer.currentJobDetails.flow !== 100" class="job-stat">
+                        <v-icon size="13" color="teal" class="mr-1">mdi-water-outline</v-icon>
+                        <span class="text-caption"><strong>{{ printer.currentJobDetails.flow }}%</strong> flow</span>
+                      </div>
+                    </div>
+
+                    <!-- Time -->
+                    <div class="text-caption text-medium-emphasis">
+                      <span v-if="printer.currentJobDetails?.timePrinting">{{ formatTime(printer.currentJobDetails.timePrinting) }} elapsed</span>
+                      <span v-if="printer.currentJobDetails?.timePrinting && printer.currentJobDetails?.timeRemaining"> · </span>
+                      <span v-if="printer.currentJobDetails?.timeRemaining">{{ formatTime(printer.currentJobDetails.timeRemaining) }} left</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Progress bar -->
+                <v-progress-linear
+                  :model-value="printer.currentJobDetails?.progress || 0"
+                  color="primary"
+                  height="5"
+                  rounded
+                  class="mt-3 mb-1"
+                />
+                <div class="text-caption text-medium-emphasis">
+                  {{ (printer.currentJobDetails?.progress || 0).toFixed(1) }}% complete
+                </div>
+
+                <!-- Filament change countdown -->
+                <v-alert
+                  v-if="printer.currentJobDetails.filamentChangeIn != null"
+                  type="warning"
+                  variant="tonal"
+                  density="compact"
+                  class="text-caption mt-2"
+                  icon="mdi-swap-horizontal"
+                >
+                  Filament change in {{ formatTime(printer.currentJobDetails.filamentChangeIn) }}
+                </v-alert>
+              </template>
+              <div v-else class="d-flex flex-column align-center justify-center py-4 text-medium-emphasis ga-1">
+                <v-icon size="36" style="opacity:0.3">mdi-printer-3d</v-icon>
+                <span class="text-body-2">Ready</span>
+              </div>
+
+              <!-- Print controls -->
+              <template v-if="printer.status === 'PRINTING' || printer.status === 'PAUSED'">
+                <v-divider class="my-3" />
+                <div class="d-flex flex-wrap ga-2">
+                  <!-- Tune -->
                   <v-btn
                     size="small"
-                    color="primary"
                     variant="tonal"
-                    :loading="settingCount"
-                    @click="applyHolderCount"
-                  >
-                    Set
-                  </v-btn>
+                    prepend-icon="mdi-tune"
+                    :loading="tuneDialogLoading"
+                    @click="openTuneDialog"
+                  >Tune</v-btn>
+
+                  <!-- Pause / Resume / Skip heat soak -->
+                  <v-btn
+                    v-if="printer.status === 'PRINTING'"
+                    size="small"
+                    variant="tonal"
+                    :color="isHeatSoaking ? 'info' : 'warning'"
+                    :prepend-icon="isHeatSoaking ? 'mdi-fast-forward' : 'mdi-pause'"
+                    :loading="jobActionLoading === 'pause'"
+                    @click="isHeatSoaking ? handleSkipHeatSoak() : handlePause()"
+                  >{{ isHeatSoaking ? 'Skip Heat Soaking' : 'Pause' }}</v-btn>
+                  <v-btn
+                    v-else-if="printer.status === 'PAUSED'"
+                    size="small"
+                    variant="tonal"
+                    color="success"
+                    :prepend-icon="isEarlyPause ? 'mdi-skip-forward' : 'mdi-play'"
+                    :loading="jobActionLoading === 'resume'"
+                    @click="handleResume"
+                  >{{ isEarlyPause ? 'Skip Heat Soak' : 'Resume' }}</v-btn>
+
+                  <!-- Stop -->
+                  <v-btn
+                    size="small"
+                    variant="tonal"
+                    color="error"
+                    prepend-icon="mdi-stop"
+                    :loading="jobActionLoading === 'stop'"
+                    @click="stopConfirmDialog = true"
+                  >Stop</v-btn>
                 </div>
+
+                <!-- Job action error -->
+                <v-alert
+                  v-if="jobActionError"
+                  type="error"
+                  variant="tonal"
+                  density="compact"
+                  class="mt-2 text-caption"
+                  closable
+                  @click:close="jobActionError = null"
+                >{{ jobActionError }}</v-alert>
               </template>
-              <template v-else>
-                <span class="text-caption text-medium-emphasis">
-                  {{ printer.spoolHolders.length }} slot{{ printer.spoolHolders.length === 1 ? '' : 's' }} (auto-detected from firmware)
-                </span>
+
+              <!-- Timelapse toggle — only for buddy printers with a camera configured -->
+              <template v-if="printer.cameraUrl && printer.features?.includes('timelapse')">
+                <v-divider class="my-3" />
+                <div class="d-flex align-center justify-space-between">
+                  <div class="d-flex align-center ga-2">
+                    <div>
+                      <div class="text-body-2 font-weight-medium">Timelapse</div>
+                      <div class="text-caption text-medium-emphasis">Capture a frame on each layer change</div>
+                    </div>
+                    <!-- Frame counter badge for active job -->
+                    <v-chip
+                      v-if="timelapseEnabled && printer.timelapseConfig?.frameCount > 0"
+                      size="x-small"
+                      color="primary"
+                      variant="tonal"
+                      prepend-icon="mdi-camera"
+                    >
+                      {{ printer.timelapseConfig.frameCount }} frame{{ printer.timelapseConfig.frameCount === 1 ? '' : 's' }}
+                    </v-chip>
+                  </div>
+                  <v-switch
+                    :model-value="timelapseEnabled"
+                    color="primary"
+                    density="compact"
+                    hide-details
+                    :loading="timelapseToggling"
+                    @update:model-value="toggleTimelapse"
+                  />
+                </div>
+
+                <!-- Firmware mirror error -->
+                <v-alert
+                  v-if="timelapseFirmwareError"
+                  type="warning"
+                  variant="tonal"
+                  density="compact"
+                  class="mt-2 text-caption"
+                  closable
+                  @click:close="timelapseFirmwareError = null"
+                >
+                  {{ timelapseFirmwareError }}
+                </v-alert>
+
+                <template v-if="timelapseEnabled">
+                  <!-- Slicer setup instructions -->
+                  <v-alert
+                    type="info"
+                    variant="tonal"
+                    density="compact"
+                    class="mt-2 text-caption"
+                    icon="mdi-information-outline"
+                  >
+                    Add <code class="mx-1 px-1 rounded bg-surface-variant">M9001</code> to your slicer's
+                    <strong>After layer change G-code</strong> to trigger a snapshot on each layer.
+                  </v-alert>
+
+                  <!-- Park position settings -->
+                  <div class="d-flex ga-2 mt-2">
+                    <v-text-field
+                      v-model.number="timelapseParkX"
+                      label="Park X (mm)"
+                      type="number"
+                      density="compact"
+                      variant="outlined"
+                      hide-details
+                      style="max-width: 120px"
+                      @change="saveTimelapseSettings"
+                    />
+                    <v-text-field
+                      v-model.number="timelapseParkZOffset"
+                      label="Z lift (mm)"
+                      type="number"
+                      density="compact"
+                      variant="outlined"
+                      hide-details
+                      style="max-width: 110px"
+                      @change="saveTimelapseSettings"
+                    />
+                  </div>
+                </template>
               </template>
-            </v-card-title>
-            <v-divider />
+            </v-card-text>
 
             <!-- Reload progress banner -->
             <v-alert
               v-if="printer.reloadJobState?.status === 'reloading'"
               type="info"
+              variant="tonal"
+              density="compact"
               border="start"
-              prominent
-              class="ma-3 mb-0"
+              class="mx-3 mb-3"
             >
-              <div class="d-flex align-center ga-3 mb-1">
-                <!-- Filament color swatch -->
+              <div class="d-flex align-center ga-2 mb-1">
                 <div
                   v-if="printer.reloadJobState.currentColor"
                   class="rounded-circle flex-shrink-0"
                   :style="{
-                    width: '28px', height: '28px',
+                    width: '20px',
+                    height: '20px',
                     background: printer.reloadJobState.currentColor,
                     border: '2px solid rgba(255,255,255,0.4)',
-                    boxShadow: '0 1px 3px rgba(0,0,0,0.3)',
                   }"
                 />
-                <div class="flex-grow-1">
-                  <div class="text-body-2 font-weight-bold">
-                    {{ printer.reloadJobState.isUnload ? 'Unloading' : printer.reloadJobState.isReplace ? 'Replacing' : 'Loading' }}
+                <div>
+                  <div class="text-caption font-weight-bold">
+                    {{
+                      printer.reloadJobState.isUnload
+                        ? "Unloading"
+                        : printer.reloadJobState.isReplace
+                          ? "Replacing"
+                          : "Loading"
+                    }}
                     Tool {{ (printer.reloadJobState.currentTool ?? 0) + 1 }}
                     <v-chip size="x-small" variant="tonal" class="ml-1">
-                      {{ printer.reloadJobState.done }}/{{ printer.reloadJobState.total }}
+                      {{ printer.reloadJobState.done }}/{{
+                        printer.reloadJobState.total
+                      }}
                     </v-chip>
                   </div>
-                  <div class="text-body-2 text-medium-emphasis">
-                    {{ [printer.reloadJobState.currentBrand, printer.reloadJobState.currentSpoolName].filter(Boolean).join(' ') || '…' }}
-                    · {{ printer.reloadJobState.currentMaterial ?? '…' }}
-                    <template v-if="printer.reloadJobState.currentNozzleTempMin">
-                      · {{ printer.reloadJobState.currentNozzleTempMin }}–{{ printer.reloadJobState.currentNozzleTempMax }}°C
-                    </template>
+                  <div class="text-caption text-medium-emphasis">
+                    {{
+                      [
+                        printer.reloadJobState.currentBrand,
+                        printer.reloadJobState.currentSpoolName,
+                      ]
+                        .filter(Boolean)
+                        .join(" ") || "…"
+                    }}
+                    · {{ printer.reloadJobState.currentMaterial ?? "…" }}
                   </div>
                 </div>
               </div>
-              <v-progress-linear indeterminate rounded class="mt-2" />
+              <v-progress-linear indeterminate rounded height="3" />
             </v-alert>
+          </v-card>
+        </v-col>
+      </v-row>
 
-            <v-card-text v-if="printer.spoolHolders.length === 0" class="text-center text-medium-emphasis py-8">
-              Set the number of spool holders above to get started
-            </v-card-text>
-            <div v-else class="pa-3">
-              <v-card
-                v-for="holder in sortedHolders"
-                :key="holder.spoolHolderId"
-                :variant="holder.spoolHolderId === activeHolderId ? 'tonal' : 'outlined'"
-                :color="holder.spoolHolderId === activeHolderId ? 'success' : undefined"
-                rounded="lg"
-                class="mb-3"
+      <!-- ── Spool Holders ──────────────────────────────────────────────── -->
+      <v-card rounded="xl" class="mb-4">
+        <v-card-title class="pa-4 pb-3 d-flex align-center flex-wrap gap-2">
+          <span class="text-subtitle-1 font-weight-bold">Spool Holders</span>
+          <v-spacer />
+          <v-btn
+            v-if="hasStagedSlots"
+            size="small"
+            color="success"
+            variant="tonal"
+            prepend-icon="mdi-reload"
+            :loading="reloading"
+            @click="handleBeginReload"
+          >
+            Begin Reload
+          </v-btn>
+          <template v-if="!hasFilamentReload">
+            <div class="d-flex align-center ga-2">
+              <v-text-field
+                v-model.number="holderCount"
+                type="number"
+                density="compact"
+                variant="outlined"
+                hide-details
+                style="width: 80px"
+                min="0"
+                max="16"
+              />
+              <v-btn
+                size="small"
+                color="primary"
+                variant="tonal"
+                :loading="settingCount"
+                @click="applyHolderCount"
               >
-                <div class="d-flex align-center pa-3 ga-3">
-                  <!-- Spool color stack: staged on top of current -->
-                  <div class="flex-shrink-0 position-relative" style="width: 36px; height: 36px;">
-                    <!-- Current spool (behind) -->
-                    <div
-                      class="rounded-circle"
-                      :style="{
-                        width: '36px', height: '36px',
-                        background: holder.associatedSpool?.filamentType?.colorHex || 'rgba(var(--v-border-color), 0.15)',
-                        border: '2px solid rgba(var(--v-border-color), 0.2)',
-                        position: 'absolute', top: 0, left: 0,
-                      }"
-                    />
-                    <!-- Staged spool overlay (front, dashed ring) -->
-                    <div
-                      v-if="holder.stagedSpool || holder.stagedEmpty"
-                      class="rounded-circle d-flex align-center justify-center"
-                      :style="{
-                        width: '30px', height: '30px',
-                        background: holder.stagedEmpty ? 'rgba(var(--v-theme-surface), 0.9)' : (holder.stagedSpool.filamentType?.colorHex || '#aaa'),
-                        border: `2px dashed rgba(var(--v-theme-${holder.stagedEmpty ? 'error' : 'success'}), 0.9)`,
-                        position: 'absolute', top: '3px', left: '3px',
-                      }"
-                    >
-                      <v-icon v-if="holder.stagedEmpty" size="14" color="error">mdi-minus</v-icon>
-                    </div>
-                  </div>
+                Set
+              </v-btn>
+            </div>
+          </template>
+          <span v-else class="text-caption text-medium-emphasis">
+            {{ printer.spoolHolders.length }} slot{{
+              printer.spoolHolders.length === 1 ? "" : "s"
+            }}
+            (auto-detected)
+          </span>
+        </v-card-title>
 
-                  <!-- Holder info -->
-                  <div class="flex-grow-1" style="min-width: 0">
-                    <div class="d-flex align-center ga-1">
-                      <span class="text-body-2 font-weight-medium">{{ holder.name }}</span>
-                      <v-chip
-                        v-if="holder.spoolHolderId === activeHolderId"
-                        size="x-small"
-                        color="success"
-                        variant="flat"
-                        prepend-icon="mdi-circle-medium"
-                      >Active</v-chip>
-                    </div>
-                    <!-- Current spool line -->
-                    <div v-if="holder.associatedSpool" class="text-caption text-medium-emphasis">
-                      {{ holder.associatedSpool.filamentType?.brand }}
-                      {{ holder.associatedSpool.filamentType?.name }}
-                      <span v-if="holder.currentWeight_g != null">
-                        · {{ Math.round(Math.max(0, holder.currentWeight_g - (holder.associatedSpool.filamentType?.spoolWeight_g ?? 200))) }}g filament
-                      </span>
-                    </div>
-                    <div v-else class="text-caption text-medium-emphasis">Empty</div>
-                    <!-- Staged spool line -->
-                    <div v-if="holder.stagedSpool || holder.stagedEmpty" class="d-flex align-center ga-1 mt-1">
-                      <v-chip
-                        size="x-small"
-                        :color="holder.stagedEmpty ? 'error' : 'success'"
-                        variant="tonal"
-                        :prepend-icon="holder.stagedEmpty ? 'mdi-tray-minus' : 'mdi-clock-outline'"
-                      >
-                        {{ holder.stagedEmpty ? 'Pending: Unload' : `Pending: ${holder.stagedSpool.filamentType?.brand} ${holder.stagedSpool.filamentType?.name}` }}
-                      </v-chip>
+        <v-divider />
+
+        <v-card-text
+          v-if="printer.spoolHolders.length === 0"
+          class="text-center text-medium-emphasis py-10"
+        >
+          <v-icon size="48" class="mb-2">mdi-tray</v-icon>
+          <div>Set the holder count above to get started</div>
+        </v-card-text>
+
+        <div v-else class="holder-grid pa-3">
+          <div
+            v-for="holder in sortedHolders"
+            :key="holder.spoolHolderId"
+            class="holder-card"
+            :class="{
+              'holder-card--active': holder.spoolHolderId === activeHolderId,
+              'holder-card--empty': !holder.associatedSpool,
+            }"
+          >
+            <!-- Color strip -->
+            <div
+              class="holder-color-strip"
+              :style="{
+                background:
+                  holder.associatedSpool?.filamentType?.colorHex ||
+                  'rgba(var(--v-border-color), 0.15)',
+              }"
+            />
+
+            <div class="holder-body">
+              <!-- Name + active badge -->
+              <div class="d-flex align-center justify-space-between mb-2">
+                <div class="d-flex align-center ga-1">
+                  <v-icon
+                    v-if="holder.spoolHolderId === activeHolderId"
+                    size="14"
+                    class="text-primary"
+                  >
+                    mdi-printer-3d-nozzle-outline
+                  </v-icon>
+                  <span class="text-body-2 font-weight-bold">{{
+                    holder.name
+                  }}</span>
+                </div>
+                <v-chip
+                  v-if="holder.spoolHolderId === activeHolderId"
+                  size="x-small"
+                  color="primary"
+                  variant="tonal"
+                >
+                  Active
+                </v-chip>
+              </div>
+
+              <!-- Filament info -->
+              <template v-if="holder.associatedSpool">
+                <div class="text-caption font-weight-medium text-truncate">
+                  {{ holder.associatedSpool.filamentType?.brand }}
+                  {{ holder.associatedSpool.filamentType?.name }}
+                </div>
+                <div class="d-flex align-center ga-1 mt-0.5 mb-2">
+                  <v-chip
+                    v-if="holder.associatedSpool.filamentType?.material"
+                    size="x-small"
+                    variant="tonal"
+                  >
+                    {{ holder.associatedSpool.filamentType.material }}
+                  </v-chip>
+                  <v-chip
+                    v-if="holder.associatedSpool.filamentType?.color"
+                    size="x-small"
+                    variant="tonal"
+                  >
+                    {{ holder.associatedSpool.filamentType.color }}
+                  </v-chip>
+                </div>
+
+                <!-- Weight -->
+                <div class="text-caption text-medium-emphasis mb-1">
+                  {{ remainingGrams(holder) }}g remaining
+                </div>
+                <v-progress-linear
+                  :model-value="weightPct(holder)"
+                  :color="weightColor(holder)"
+                  height="4"
+                  rounded
+                  class="mb-3"
+                />
+
+                <!-- Staged pending indicator -->
+                <div
+                  v-if="holder.stagedSpool || holder.stagedEmpty"
+                  class="d-flex align-center ga-1 mb-2"
+                >
+                  <v-chip
+                    size="x-small"
+                    :color="holder.stagedEmpty ? 'error' : 'success'"
+                    variant="tonal"
+                    :prepend-icon="
+                      holder.stagedEmpty
+                        ? 'mdi-tray-minus'
+                        : 'mdi-clock-outline'
+                    "
+                    class="text-truncate"
+                    style="max-width: 100%"
+                  >
+                    {{
+                      holder.stagedEmpty
+                        ? "Pending: Unload"
+                        : `Pending: ${holder.stagedSpool.filamentType?.name ?? "?"}`
+                    }}
+                  </v-chip>
+                  <v-btn
+                    size="x-small"
+                    variant="plain"
+                    color="error"
+                    icon="mdi-close"
+                    density="compact"
+                    @click="handleClearStaged(holder)"
+                  />
+                </div>
+              </template>
+
+              <div
+                v-else
+                class="text-caption text-medium-emphasis mb-3 flex-grow-1"
+              >
+                Empty
+              </div>
+
+              <!-- ESP32 link -->
+              <div
+                v-if="holder.esp32Device"
+                class="text-caption text-blue-darken-2 mb-2"
+              >
+                <v-icon size="11" class="mr-1">mdi-chip</v-icon>
+                {{ holder.esp32Device.name }} · Ch {{ holder.channel ?? "?" }}
+              </div>
+
+              <!-- Actions -->
+              <div class="d-flex ga-1 justify-end">
+                <template v-if="holder.associatedSpool">
+                  <v-tooltip
+                    v-if="hasFilamentReload"
+                    location="top"
+                    text="Stage next spool"
+                  >
+                    <template #activator="{ props: tip }">
                       <v-btn
+                        v-bind="tip"
                         size="x-small"
-                        variant="plain"
-                        color="error"
-                        icon="mdi-close"
-                        density="compact"
-                        @click="handleClearStaged(holder)"
+                        variant="tonal"
+                        color="success"
+                        icon="mdi-swap-horizontal"
+                        @click="openStageDialog(holder)"
                       />
-                    </div>
-
-                    <!-- ESP32 link -->
-                    <div v-if="holder.esp32Device" class="text-caption text-blue-darken-2 mt-1">
-                      <v-icon size="12" class="mr-1">mdi-chip</v-icon>
-                      {{ holder.esp32Device.name }} · Ch {{ holder.channel ?? '?' }}
-                    </div>
-                  </div>
-
-                  <!-- Actions -->
-                  <div class="d-flex flex-column ga-1">
-                    <template v-if="holder.associatedSpool">
-                      <!-- For buddy printers with occupied slot: stage instead of replace -->
-                      <v-tooltip v-if="printer.features?.includes('filament_reload')" location="left" text="Stage next spool">
-                        <template #activator="{ props: tip }">
-                          <v-btn
-                            v-bind="tip"
-                            size="x-small"
-                            variant="tonal"
-                            color="success"
-                            icon="mdi-swap-horizontal"
-                            @click="openStageDialog(holder)"
-                          />
-                        </template>
-                      </v-tooltip>
-                      <!-- Buddy: stage as empty (unload) -->
-                      <v-tooltip v-if="printer.features?.includes('filament_reload')" location="left" text="Stage unload">
-                        <template #activator="{ props: tip }">
-                          <v-btn
-                            v-bind="tip"
-                            size="x-small"
-                            variant="tonal"
-                            color="warning"
-                            icon="mdi-tray-minus"
-                            :disabled="!!holder.stagedEmpty"
-                            @click="handleStageEmpty(holder)"
-                          />
-                        </template>
-                      </v-tooltip>
-                      <!-- Non-buddy: immediate replace -->
-                      <v-tooltip v-else location="left" text="Replace spool">
-                        <template #activator="{ props: tip }">
-                          <v-btn
-                            v-bind="tip"
-                            size="x-small"
-                            variant="tonal"
-                            color="primary"
-                            icon="mdi-swap-horizontal"
-                            @click="openAssignDialog(holder)"
-                          />
-                        </template>
-                      </v-tooltip>
-                      <!-- Unload -->
-                      <v-tooltip location="left" text="Unload spool">
-                        <template #activator="{ props: tip }">
-                          <v-btn
-                            v-bind="tip"
-                            size="x-small"
-                            variant="tonal"
-                            color="error"
-                            icon="mdi-tray-minus"
-                            @click="handleRemoveSpool(holder)"
-                          />
-                        </template>
-                      </v-tooltip>
                     </template>
-                    <!-- Empty slot: buddy → stage, non-buddy → direct assign -->
-                    <v-tooltip v-else location="left" :text="printer.features?.includes('filament_reload') ? 'Stage spool' : 'Load spool'">
-                      <template #activator="{ props: tip }">
-                        <v-btn
-                          v-bind="tip"
-                          size="x-small"
-                          variant="tonal"
-                          color="primary"
-                          icon="mdi-tray-plus"
-                          @click="printer.features?.includes('filament_reload') ? openStageDialog(holder) : openAssignDialog(holder)"
-                        />
-                      </template>
-                    </v-tooltip>
+                  </v-tooltip>
+                  <v-tooltip
+                    v-if="hasFilamentReload"
+                    location="top"
+                    text="Stage unload"
+                  >
+                    <template #activator="{ props: tip }">
+                      <v-btn
+                        v-bind="tip"
+                        size="x-small"
+                        variant="tonal"
+                        color="warning"
+                        icon="mdi-tray-minus"
+                        :disabled="!!holder.stagedEmpty"
+                        @click="handleStageEmpty(holder)"
+                      />
+                    </template>
+                  </v-tooltip>
+                  <v-tooltip v-else location="top" text="Replace spool">
+                    <template #activator="{ props: tip }">
+                      <v-btn
+                        v-bind="tip"
+                        size="x-small"
+                        variant="tonal"
+                        color="primary"
+                        icon="mdi-swap-horizontal"
+                        @click="openAssignDialog(holder)"
+                      />
+                    </template>
+                  </v-tooltip>
+                  <v-tooltip location="top" text="Unload spool">
+                    <template #activator="{ props: tip }">
+                      <v-btn
+                        v-bind="tip"
+                        size="x-small"
+                        variant="tonal"
+                        color="error"
+                        icon="mdi-tray-minus"
+                        @click="handleRemoveSpool(holder)"
+                      />
+                    </template>
+                  </v-tooltip>
+                </template>
+                <v-tooltip
+                  v-else
+                  location="top"
+                  :text="hasFilamentReload ? 'Stage spool' : 'Load spool'"
+                >
+                  <template #activator="{ props: tip }">
                     <v-btn
+                      v-bind="tip"
+                      size="x-small"
+                      variant="tonal"
+                      color="primary"
+                      icon="mdi-tray-plus"
+                      @click="hasFilamentReload ? openStageDialog(holder) : openAssignDialog(holder)"
+                    />
+                  </template>
+                </v-tooltip>
+                <v-tooltip location="top" text="Configure holder">
+                  <template #activator="{ props: tip }">
+                    <v-btn
+                      v-bind="tip"
                       size="x-small"
                       variant="tonal"
                       icon="mdi-cog"
                       @click="openConfigDialog(holder)"
                     />
-                  </div>
-                </div>
-              </v-card>
+                  </template>
+                </v-tooltip>
+              </div>
+
+              <!-- Firmware direct commands (custom firmware + connect_server) -->
+              <div
+                v-if="hasDirectFilamentControl"
+                class="d-flex ga-1 justify-end mt-1 pt-1 firmware-actions"
+              >
+                <v-tooltip location="top" text="Load filament">
+                  <template #activator="{ props: tip }">
+                    <v-btn
+                      v-bind="tip"
+                      size="x-small"
+                      variant="outlined"
+                      icon="mdi-arrow-collapse-down"
+                      :loading="
+                        holderFirmwareLoading[holder.spoolHolderId] === 'load'
+                      "
+                      @click.stop="firmwareLoad(holder)"
+                    />
+                  </template>
+                </v-tooltip>
+                <v-tooltip location="top" text="Unload filament">
+                  <template #activator="{ props: tip }">
+                    <v-btn
+                      v-bind="tip"
+                      size="x-small"
+                      variant="outlined"
+                      icon="mdi-arrow-collapse-up"
+                      :loading="
+                        holderFirmwareLoading[holder.spoolHolderId] === 'unload'
+                      "
+                      @click.stop="firmwareUnload(holder)"
+                    />
+                  </template>
+                </v-tooltip>
+                <v-tooltip location="top" text="Change filament">
+                  <template #activator="{ props: tip }">
+                    <v-btn
+                      v-bind="tip"
+                      size="x-small"
+                      variant="outlined"
+                      icon="mdi-swap-vertical"
+                      :loading="
+                        holderFirmwareLoading[holder.spoolHolderId] === 'change'
+                      "
+                      @click.stop="firmwareChange(holder)"
+                    />
+                  </template>
+                </v-tooltip>
+              </div>
             </div>
-          </v-card>
-        </v-col>
-      </v-row>
+          </div>
+        </div>
+      </v-card>
+
+      <!-- ── Printer Files ────────────────────────────────────────────────── -->
+      <v-card
+        v-if="printer.features?.includes('file_print')"
+        rounded="xl"
+        class="mb-4 printer-files-card"
+        :class="{ 'printer-files-card--dragover': printerFileDragOver }"
+        @dragover.prevent="onPrinterFileDragOver"
+        @dragleave="onPrinterFileDragLeave"
+        @drop.prevent="onPrinterFileDrop"
+      >
+        <!-- Drop overlay -->
+        <div v-if="printerFileDragOver" class="printer-drop-overlay">
+          <v-icon size="40" color="primary" class="mb-2">mdi-upload</v-icon>
+          <div class="text-body-1 font-weight-bold text-primary">Drop to upload to printer</div>
+          <div class="text-caption text-medium-emphasis mt-1">.gcode and .bgcode</div>
+        </div>
+
+        <v-card-title class="pa-4 pb-2 d-flex align-center ga-2 text-subtitle-1 font-weight-bold">
+          <v-icon size="20">mdi-file-code-outline</v-icon>
+          Files on Printer
+          <v-spacer />
+          <v-btn
+            size="small"
+            variant="text"
+            :loading="printerFilesLoading"
+            icon="mdi-refresh"
+            @click="refreshPrinterFiles"
+          />
+        </v-card-title>
+        <v-divider />
+
+        <v-card-text v-if="printerFilesLoading && printerFiles.length === 0" class="d-flex justify-center py-8">
+          <v-progress-circular indeterminate size="32" color="primary" />
+        </v-card-text>
+
+        <v-card-text
+          v-else-if="printerFilesError"
+          class="text-center text-medium-emphasis py-6"
+        >
+          <v-icon size="32" color="error" class="mb-2">mdi-alert-circle-outline</v-icon>
+          <div class="text-body-2">{{ printerFilesError }}</div>
+        </v-card-text>
+
+        <v-card-text
+          v-else-if="printerFilesPending"
+          class="text-center text-medium-emphasis py-8"
+        >
+          <v-progress-circular indeterminate size="24" color="primary" class="mb-3" />
+          <div class="text-body-2">Waiting for printer to send file list…</div>
+        </v-card-text>
+
+        <v-card-text
+          v-else-if="printerFiles.length === 0"
+          class="text-center text-medium-emphasis py-8"
+        >
+          <v-icon size="36" class="mb-2" style="opacity:0.3">mdi-file-code-outline</v-icon>
+          <div class="text-body-2">No files on this printer</div>
+        </v-card-text>
+
+        <v-alert
+          v-if="fileActionError"
+          type="error"
+          variant="tonal"
+          density="compact"
+          closable
+          class="ma-3 mb-0"
+          @click:close="fileActionError = null"
+        >{{ fileActionError }}</v-alert>
+
+        <v-data-table
+          v-else
+          :headers="printerFileHeaders"
+          :items="printerFiles"
+          :items-per-page="25"
+          item-value="path"
+          density="compact"
+        >
+          <template #item="{ item }">
+            <tr>
+              <!-- Thumbnail -->
+              <td style="width:72px; padding:4px 8px;">
+                <v-img
+                  v-if="item.hasThumbnail && !item.name?.toLowerCase().endsWith('.bbf')"
+                  :src="`/api/v1/printers/${printer.printerId}/files/thumbnail?path=${encodeURIComponent(item.path)}&token=${cameraToken}`"
+                  width="64"
+                  height="48"
+                  cover
+                  class="rounded"
+                  style="cursor:zoom-in;"
+                  @click="thumbnailDialogItem = item; thumbnailDialog = true"
+                >
+                  <template #error>
+                    <div class="d-flex align-center justify-center fill-height bg-surface-variant rounded">
+                      <v-icon size="20" color="medium-emphasis">mdi-image-off-outline</v-icon>
+                    </div>
+                  </template>
+                </v-img>
+                <div
+                  v-else-if="item.name?.toLowerCase().endsWith('.bbf')"
+                  class="d-flex align-center justify-center rounded"
+                  style="width:64px;height:48px;background:rgba(255,160,0,0.15);"
+                >
+                  <v-icon size="28" color="amber-darken-2">mdi-chip</v-icon>
+                </div>
+                <div v-else class="d-flex align-center justify-center rounded bg-surface-variant" style="width:64px;height:48px;">
+                  <v-icon size="20" color="medium-emphasis">mdi-file-code-outline</v-icon>
+                </div>
+              </td>
+
+              <!-- Name -->
+              <td>
+                <div class="d-flex align-center ga-2">
+                  <v-chip
+                    size="x-small"
+                    :color="item.name?.toLowerCase().endsWith('.bbf') ? 'amber-darken-2' : item.name?.endsWith('.bgcode') ? 'blue' : 'green'"
+                    variant="tonal"
+                    label
+                  >
+                    {{ item.name?.toLowerCase().endsWith('.bbf') ? 'fw' : item.name?.endsWith('.bgcode') ? 'bg' : 'gc' }}
+                  </v-chip>
+                  <span class="text-body-2 font-weight-medium text-truncate" style="max-width:240px">
+                    {{ item.displayName }}
+                  </span>
+                </div>
+              </td>
+
+              <!-- Size -->
+              <td class="text-caption text-medium-emphasis text-no-wrap">
+                {{ item.size ? formatFileSize(item.size) : '—' }}
+              </td>
+
+              <!-- Modified -->
+              <td class="text-caption text-medium-emphasis text-no-wrap">
+                {{ item.timestamp ? formatDate(item.timestamp) : '—' }}
+              </td>
+
+              <!-- Per-tool filament columns -->
+              <td v-for="t in maxPrinterFileTools" :key="`t${t}`" style="width:80px;">
+                <v-chip
+                  v-if="item.tools?.[t - 1]"
+                  size="x-small"
+                  variant="tonal"
+                  :color="materialColor(item.tools[t - 1].material)"
+                >
+                  {{ item.tools[t - 1].material }}
+                </v-chip>
+                <span v-else class="text-medium-emphasis">—</span>
+              </td>
+
+              <!-- Actions -->
+              <td style="text-align:right; white-space:nowrap;">
+                <v-tooltip v-if="!item.name?.toLowerCase().endsWith('.bbf')" location="top" text="Print this file">
+                  <template #activator="{ props: tip }">
+                    <v-btn
+                      v-bind="tip"
+                      size="x-small"
+                      color="primary"
+                      variant="tonal"
+                      icon="mdi-play"
+                      :loading="printingFilePath === item.path"
+                      @click="startFilePrint(item)"
+                    />
+                  </template>
+                </v-tooltip>
+                <v-tooltip v-if="item.name?.toLowerCase().endsWith('.bbf')" location="top" text="Flash firmware (printer will reboot)">
+                  <template #activator="{ props: tip }">
+                    <v-btn
+                      v-bind="tip"
+                      size="x-small"
+                      color="amber-darken-2"
+                      variant="tonal"
+                      icon="mdi-lightning-bolt"
+                      :loading="flashingFilePath === item.path"
+                      @click="promptFlashFirmware(item)"
+                    />
+                  </template>
+                </v-tooltip>
+                <v-tooltip location="top" text="Delete from printer">
+                  <template #activator="{ props: tip }">
+                    <v-btn
+                      v-bind="tip"
+                      size="x-small"
+                      variant="text"
+                      color="error"
+                      icon="mdi-delete"
+                      class="ml-1"
+                      :loading="deletingFilePath === item.path"
+                      @click="deleteFromPrinter(item)"
+                    />
+                  </template>
+                </v-tooltip>
+              </td>
+            </tr>
+          </template>
+        </v-data-table>
+      </v-card>
+
+      <!-- ── Printer file drop confirm ─────────────────────────────────── -->
+      <v-dialog v-model="printerDropDialog" max-width="400">
+        <v-card rounded="xl">
+          <v-card-title class="pa-4 pb-2 text-subtitle-1 font-weight-bold">Upload to Printer</v-card-title>
+          <v-card-text class="pb-2">
+            <div class="d-flex align-center ga-2">
+              <v-chip size="x-small" :color="printerDropFile?.name?.endsWith('.bgcode') ? 'blue' : 'green'" variant="tonal" label>
+                {{ printerDropFile?.name?.endsWith('.bgcode') ? 'bgcode' : 'gcode' }}
+              </v-chip>
+              <span class="text-body-2 font-weight-medium text-truncate">{{ printerDropFile?.name }}</span>
+            </div>
+          </v-card-text>
+          <v-card-actions class="pa-4 pt-0">
+            <v-spacer />
+            <v-btn @click="printerDropDialog = false">Cancel</v-btn>
+            <v-btn prepend-icon="mdi-upload" @click="confirmPrinterDrop(false)">Upload</v-btn>
+            <v-btn color="primary" prepend-icon="mdi-printer-3d" @click="confirmPrinterDrop(true)">Print</v-btn>
+          </v-card-actions>
+        </v-card>
+      </v-dialog>
+
+      <!-- ── Firmware flash confirm ────────────────────────────────────── -->
+      <v-dialog v-model="flashDialog" max-width="440">
+        <v-card rounded="xl">
+          <v-card-title class="pa-4 pb-2 d-flex align-center ga-2 text-subtitle-1 font-weight-bold">
+            <v-icon color="amber-darken-2">mdi-lightning-bolt</v-icon>
+            Flash Firmware
+          </v-card-title>
+          <v-card-text class="pb-2">
+            <div class="d-flex align-center ga-2 mb-3">
+              <v-chip size="x-small" color="amber-darken-2" variant="tonal" label>fw</v-chip>
+              <span class="text-body-2 font-weight-medium text-truncate">{{ flashTargetFile?.name }}</span>
+            </div>
+            <v-alert type="warning" variant="tonal" density="compact">
+              The printer will flash this firmware and reboot immediately. Any active print will be interrupted.
+            </v-alert>
+          </v-card-text>
+          <v-card-actions class="pa-4 pt-0">
+            <v-spacer />
+            <v-btn @click="flashDialog = false">Cancel</v-btn>
+            <v-btn
+              color="amber-darken-2"
+              variant="tonal"
+              prepend-icon="mdi-lightning-bolt"
+              :loading="flashingFilePath != null"
+              @click="confirmFlashFirmware"
+            >Flash &amp; Reboot</v-btn>
+          </v-card-actions>
+        </v-card>
+      </v-dialog>
+
+      <!-- ── Timelapse Gallery ──────────────────────────────────────────── -->
+      <v-card
+        v-if="printer.features?.includes('timelapse') && (timelapseVideos.length > 0 || timelapseVideosLoading)"
+        rounded="xl"
+        class="mb-4"
+      >
+        <v-card-title class="pa-4 pb-2 d-flex align-center ga-2 text-subtitle-1 font-weight-bold">
+          <v-icon size="20">mdi-video-outline</v-icon>
+          Timelapse Videos
+          <v-spacer />
+          <v-btn
+            size="small"
+            variant="text"
+            :loading="timelapseVideosLoading"
+            icon="mdi-refresh"
+            @click="loadTimelapseVideos()"
+          />
+        </v-card-title>
+        <v-divider />
+
+        <v-card-text v-if="timelapseVideosLoading && timelapseVideos.length === 0" class="d-flex justify-center py-8">
+          <v-progress-circular indeterminate size="32" color="primary" />
+        </v-card-text>
+
+        <v-card-text v-else-if="timelapseVideos.length === 0" class="text-center text-medium-emphasis py-8">
+          No timelapse videos yet. Enable timelapse and start a print with M9001 in your slicer's after-layer G-code.
+        </v-card-text>
+
+        <v-list v-else density="compact" class="py-1">
+          <v-list-item
+            v-for="video in timelapseVideos"
+            :key="video.jobId"
+          >
+            <template #prepend>
+              <v-icon size="20" color="primary" class="mr-2">mdi-film</v-icon>
+            </template>
+            <v-list-item-title class="text-body-2">{{ video.filename }}</v-list-item-title>
+            <v-list-item-subtitle class="text-caption text-medium-emphasis">Job {{ video.jobId }}</v-list-item-subtitle>
+            <template #append>
+              <v-btn
+                size="small"
+                variant="text"
+                color="primary"
+                :href="`${video.url}?token=${cameraToken}`"
+                target="_blank"
+                prepend-icon="mdi-download"
+              >
+                Download
+              </v-btn>
+            </template>
+          </v-list-item>
+        </v-list>
+      </v-card>
+
+      <!-- ── Firmware Settings ────────────────────────────────────────── -->
+      <v-card
+        v-if="isSpoolSyncPrinter"
+        rounded="xl"
+        class="mb-4"
+      >
+        <v-card-title class="pa-4 pb-2 d-flex align-center ga-2 text-subtitle-1 font-weight-bold">
+          <v-icon size="20">mdi-cog-outline</v-icon>
+          Firmware Settings
+          <v-spacer />
+          <v-btn
+            size="small"
+            variant="text"
+            :loading="settingsLoading"
+            icon="mdi-refresh"
+            @click="loadFirmwareSettings"
+          />
+        </v-card-title>
+        <v-divider />
+        <v-card-text v-if="settingsLoading && !firmwareSettings" class="d-flex justify-center py-8">
+          <v-progress-circular indeterminate size="32" color="primary" />
+        </v-card-text>
+        <v-card-text v-else-if="firmwareSettings" class="pa-3">
+          <!-- SpoolSync mode -->
+          <div class="d-flex align-center gap-3 py-1">
+            <v-icon size="18" class="flex-shrink-0">mdi-link-variant</v-icon>
+            <div class="flex-grow-1 min-width-0">
+              <div class="text-body-2">SpoolSync mode</div>
+              <div class="text-caption text-medium-emphasis">Printer reports filament changes to SpoolSync</div>
+            </div>
+            <v-switch
+              v-model="settingsForm.spoolsync_enabled"
+              color="primary"
+              hide-details
+              density="compact"
+              class="flex-shrink-0"
+              :loading="settingsSaving"
+              @update:model-value="saveSettings"
+            />
+          </div>
+          <v-divider class="my-1" />
+          <!-- Set Ready mode -->
+          <div class="d-flex align-center gap-3 py-1">
+            <v-icon size="18" class="flex-shrink-0 text-warning">mdi-home-clock-outline</v-icon>
+            <div class="flex-grow-1 min-width-0">
+              <div class="text-body-2 d-flex align-center flex-wrap gap-1">
+                Home screen "Set Ready" mode
+                <v-chip v-if="settingsForm.home_screen_set_ready_mode" size="x-small" color="warning" variant="tonal">
+                  Blocks remote printing
+                </v-chip>
+              </div>
+              <div class="text-caption text-medium-emphasis">Replaces the Print button with "Set Ready" — disables remote print from SpoolSync</div>
+            </div>
+            <v-switch
+              v-model="settingsForm.home_screen_set_ready_mode"
+              color="warning"
+              hide-details
+              density="compact"
+              class="flex-shrink-0"
+              :loading="settingsSaving"
+              @update:model-value="saveSettings"
+            />
+          </div>
+          <v-divider class="my-1" />
+          <!-- Syslog -->
+          <div class="d-flex align-center gap-3 py-1">
+            <v-icon size="18" class="flex-shrink-0">mdi-router-wireless</v-icon>
+            <div class="flex-grow-1 min-width-0">
+              <div class="text-body-2">Syslog</div>
+              <div class="text-caption text-medium-emphasis">{{ settingsForm.syslog_host || 'Not configured' }}</div>
+            </div>
+            <v-switch
+              v-model="settingsForm.syslog_enabled"
+              color="primary"
+              hide-details
+              density="compact"
+              class="flex-shrink-0"
+              :loading="settingsSaving"
+              @update:model-value="saveSettings"
+            />
+          </div>
+        </v-card-text>
+      </v-card>
+
+      <!-- ── Print History ───────────────────────────────────────────────── -->
+      <v-card rounded="xl">
+        <v-card-title class="pa-4 pb-2 text-subtitle-1 font-weight-bold"
+          >Print History</v-card-title
+        >
+        <v-card-text
+          v-if="groupedPrintJobs.length === 0"
+          class="text-center text-medium-emphasis py-8"
+        >
+          <v-icon size="40" class="mb-2">mdi-history</v-icon>
+          <div>No print jobs recorded yet</div>
+        </v-card-text>
+        <v-list v-else density="compact" class="py-0">
+          <template v-for="(group, idx) in groupedPrintJobs" :key="group.key">
+            <v-list-item :subtitle="formatJobDate(group.completedAt)">
+              <template #prepend>
+                <v-icon size="18" class="mr-2 text-medium-emphasis"
+                  >mdi-file-outline</v-icon
+                >
+              </template>
+              <template #title>
+                <span class="text-body-2 font-weight-bold">{{
+                  group.fileName ?? "Unknown file"
+                }}</span>
+              </template>
+              <template #append>
+                <v-chip size="x-small" color="orange" variant="tonal">
+                  {{ Math.round(group.totalUsed_g) }}g
+                </v-chip>
+              </template>
+            </v-list-item>
+            <v-list-item
+              v-for="job in group.jobs"
+              :key="job.printJobId"
+              class="pl-10"
+              density="compact"
+            >
+              <template #prepend>
+                <div
+                  class="rounded-circle mr-3 flex-shrink-0"
+                  :style="{
+                    width: '10px',
+                    height: '10px',
+                    background: job.spool?.filamentType?.colorHex || '#aaa',
+                  }"
+                />
+              </template>
+              <template #title>
+                <span class="text-caption">
+                  {{ job.spool?.filamentType?.brand }}
+                  {{ job.spool?.filamentType?.name ?? "Unknown spool" }}
+                </span>
+              </template>
+              <template #append>
+                <v-chip
+                  v-if="job.filamentUsed_g != null"
+                  size="x-small"
+                  color="orange"
+                  variant="tonal"
+                >
+                  {{ Math.round(job.filamentUsed_g) }}g
+                </v-chip>
+              </template>
+            </v-list-item>
+            <v-divider v-if="idx < groupedPrintJobs.length - 1" class="my-1" />
+          </template>
+        </v-list>
+      </v-card>
     </template>
 
-    <v-overlay v-else :model-value="loading" class="align-center justify-center">
-      <v-progress-circular indeterminate size="64" />
-    </v-overlay>
+    <!-- Loading overlay -->
+    <div v-if="loading" class="d-flex justify-center align-center py-16">
+      <v-progress-circular indeterminate size="64" color="primary" />
+    </div>
 
-    <!-- Stage spool dialog (buddy printers) -->
+    <!-- ── Dialogs (unchanged logic) ──────────────────────────────────── -->
+
+    <!-- Stop confirmation dialog -->
+    <v-dialog v-model="stopConfirmDialog" max-width="380">
+      <v-card rounded="xl">
+        <v-card-title class="text-h6 pt-4 px-4">Stop print?</v-card-title>
+        <v-card-text class="text-body-2 text-medium-emphasis px-4 pb-2">
+          The current print will be cancelled and cannot be resumed.
+        </v-card-text>
+        <v-card-actions class="pa-4 pt-2 ga-2">
+          <v-spacer />
+          <v-btn variant="text" @click="stopConfirmDialog = false">Cancel</v-btn>
+          <v-btn color="error" variant="tonal" :loading="jobActionLoading === 'stop'" @click="handleStop">Stop print</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <!-- Tune dialog -->
+    <v-dialog v-model="tuneDialog" max-width="480" scrollable>
+      <v-card rounded="xl">
+        <v-card-title class="d-flex align-center justify-space-between pt-4 px-4">
+          <span>Tune</span>
+          <v-btn icon="mdi-close" variant="text" size="small" @click="tuneDialog = false" />
+        </v-card-title>
+        <v-divider />
+        <v-card-text class="pa-4">
+          <!-- Speed -->
+          <div class="text-caption text-medium-emphasis text-uppercase font-weight-bold mb-1">Print Speed</div>
+          <div class="d-flex align-center ga-3 mb-4">
+            <v-slider
+              v-model="tuneForm.speed"
+              min="1" max="200" step="1"
+              color="primary"
+              hide-details
+              class="flex-grow-1"
+            />
+            <v-text-field
+              v-model.number="tuneForm.speed"
+              type="number" min="1" max="200"
+              density="compact" variant="outlined" hide-details
+              suffix="%" style="width:90px"
+            />
+          </div>
+
+          <!-- Per-tool: Flow + Nozzle Temp -->
+          <template v-for="t in tuneForm.tools" :key="t.tool">
+            <div class="d-flex align-center justify-space-between mb-1">
+              <span class="text-caption text-medium-emphasis text-uppercase font-weight-bold">
+                {{ tuneForm.tools.length > 1 ? `Tool ${t.tool + 1}` : 'Tool' }}
+              </span>
+              <span v-if="t.currentNozzle != null" class="text-caption text-medium-emphasis">
+                {{ Math.round(t.currentNozzle) }}°C now
+              </span>
+            </div>
+            <!-- Flow -->
+            <div class="d-flex align-center ga-2 mb-2">
+              <v-icon size="15" color="teal" class="flex-shrink-0">mdi-water-percent</v-icon>
+              <span class="text-caption" style="min-width:44px">Flow</span>
+              <v-slider v-model="t.flow" min="1" max="200" step="1" color="teal" hide-details class="flex-grow-1" />
+              <v-text-field
+                v-model.number="t.flow"
+                type="number" min="1" max="200"
+                density="compact" variant="outlined" hide-details
+                suffix="%" style="width:88px"
+              />
+            </div>
+            <!-- Nozzle temp -->
+            <div class="d-flex align-center ga-2 mb-4">
+              <v-icon size="15" color="orange" class="flex-shrink-0">mdi-thermometer</v-icon>
+              <span class="text-caption" style="min-width:44px">Nozzle</span>
+              <v-text-field
+                v-model.number="t.targetNozzle"
+                type="number" min="0" max="320"
+                density="compact" variant="outlined" hide-details
+                suffix="°C" class="flex-grow-1"
+              />
+            </div>
+          </template>
+
+          <!-- Bed temperature -->
+          <div class="text-caption text-medium-emphasis text-uppercase font-weight-bold mb-1">Bed Temperature</div>
+          <div class="d-flex align-center ga-2 mb-4">
+            <v-icon size="15" color="deep-orange" class="flex-shrink-0">mdi-heat-wave</v-icon>
+            <v-text-field
+              v-model.number="tuneForm.targetBed"
+              type="number" min="0" max="120"
+              density="compact" variant="outlined" hide-details
+              suffix="°C" class="flex-grow-1"
+            />
+          </div>
+
+          <!-- Fan -->
+          <div class="text-caption text-medium-emphasis text-uppercase font-weight-bold mb-1">Fan Speed</div>
+          <div class="d-flex align-center ga-3 mb-4">
+            <v-slider
+              v-model="tuneFormFanPct"
+              min="0" max="100" step="1"
+              color="blue"
+              hide-details
+              class="flex-grow-1"
+            />
+            <v-text-field
+              v-model.number="tuneFormFanPct"
+              type="number" min="0" max="100"
+              density="compact" variant="outlined" hide-details
+              suffix="%" style="width:90px"
+            />
+          </div>
+
+          <!-- Live Z -->
+          <div class="text-caption text-medium-emphasis text-uppercase font-weight-bold mb-1">Live Adjust Z</div>
+          <div class="d-flex align-center ga-2">
+            <v-btn icon="mdi-minus" size="small" variant="tonal" @click="tuneForm.liveZ = +(tuneForm.liveZ - 0.05).toFixed(3)" />
+            <v-text-field
+              v-model.number="tuneForm.liveZ"
+              type="number" step="0.05"
+              density="compact" variant="outlined" hide-details
+              suffix="mm" class="flex-grow-1 text-center"
+            />
+            <v-btn icon="mdi-plus" size="small" variant="tonal" @click="tuneForm.liveZ = +(tuneForm.liveZ + 0.05).toFixed(3)" />
+          </div>
+        </v-card-text>
+        <v-divider />
+        <v-card-actions class="pa-3 ga-2">
+          <v-btn variant="text" @click="tuneDialog = false">Cancel</v-btn>
+          <v-spacer />
+          <v-btn color="primary" variant="tonal" :loading="tuneApplying" @click="applyTune">Apply</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <!-- Thumbnail lightbox -->
+    <v-dialog v-model="thumbnailDialog" max-width="760" @click:outside="thumbnailDialog = false">
+      <v-card rounded="xl" class="pa-0 overflow-hidden">
+        <div class="d-flex align-center justify-space-between px-4 py-3">
+          <span class="text-body-2 font-weight-medium text-truncate" style="max-width:580px">
+            {{ thumbnailDialogItem?.displayName }}
+          </span>
+          <v-btn icon="mdi-close" variant="text" size="small" @click="thumbnailDialog = false" />
+        </div>
+        <v-divider />
+        <v-img
+          v-if="thumbnailDialogItem"
+          :src="`/api/v1/printers/${printer.printerId}/files/thumbnail?path=${encodeURIComponent(thumbnailDialogItem.path)}&token=${cameraToken}`"
+          max-height="540"
+          contain
+          class="bg-black"
+        >
+          <template #error>
+            <div class="d-flex align-center justify-center pa-12 text-medium-emphasis">
+              <v-icon size="48" class="mr-2">mdi-image-off-outline</v-icon>
+              Thumbnail not available
+            </div>
+          </template>
+        </v-img>
+      </v-card>
+    </v-dialog>
+
+    <!-- Edit printer dialog -->
+    <v-dialog v-model="editDialog" max-width="600">
+      <PrinterForm
+        v-if="printer"
+        :printer="printer"
+        @saved="onEditSaved"
+        @cancel="editDialog = false"
+      />
+    </v-dialog>
+
+    <!-- Stage spool dialog -->
     <v-dialog v-model="stageDialog" max-width="480">
       <v-card rounded="xl">
-        <v-card-title class="pa-4">Stage Spool for {{ stageTarget?.name }}</v-card-title>
+        <v-card-title class="pa-4"
+          >Stage Spool for {{ stageTarget?.name }}</v-card-title
+        >
         <v-card-text>
           <p class="text-caption text-medium-emphasis mb-3">
             <template v-if="stageTarget?.associatedSpoolId">
-              The current spool stays tracked. The staged spool will be committed when you click "Begin Reload".
+              The current spool stays tracked. The staged spool will be
+              committed when you click "Begin Reload".
             </template>
             <template v-else>
-              The spool will be staged and committed when you click "Begin Reload".
+              The spool will be committed when you click "Begin Reload".
             </template>
           </p>
           <v-select
@@ -367,7 +1408,13 @@
         <v-card-actions class="pa-4 pt-0">
           <v-spacer />
           <v-btn @click="stageDialog = false">Cancel</v-btn>
-          <v-btn color="success" :disabled="!stageSpoolId" :loading="staging" @click="confirmStage">Stage</v-btn>
+          <v-btn
+            color="success"
+            :disabled="!stageSpoolId"
+            :loading="staging"
+            @click="confirmStage"
+            >Stage</v-btn
+          >
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -375,7 +1422,14 @@
     <!-- Assign spool dialog -->
     <v-dialog v-model="assignDialog" max-width="480">
       <v-card rounded="xl">
-        <v-card-title class="pa-4">{{ assignTarget?.associatedSpool ? 'Replace Spool in' : 'Load Spool onto' }} {{ assignTarget?.name }}</v-card-title>
+        <v-card-title class="pa-4">
+          {{
+            assignTarget?.associatedSpool
+              ? "Replace Spool in"
+              : "Load Spool onto"
+          }}
+          {{ assignTarget?.name }}
+        </v-card-title>
         <v-card-text>
           <v-select
             v-model="assignSpoolId"
@@ -390,12 +1444,18 @@
         <v-card-actions class="pa-4 pt-0">
           <v-spacer />
           <v-btn @click="assignDialog = false">Cancel</v-btn>
-          <v-btn color="primary" :disabled="!assignSpoolId" :loading="assigning" @click="confirmAssign">Load</v-btn>
+          <v-btn
+            color="primary"
+            :disabled="!assignSpoolId"
+            :loading="assigning"
+            @click="confirmAssign"
+            >Load</v-btn
+          >
         </v-card-actions>
       </v-card>
     </v-dialog>
 
-    <!-- Printing override confirmation dialog -->
+    <!-- Printing override confirmation -->
     <v-dialog v-model="printingConfirmDialog" max-width="440" persistent>
       <v-card rounded="xl">
         <v-card-title class="pa-4 d-flex align-center ga-2">
@@ -403,23 +1463,30 @@
           Printer is Printing
         </v-card-title>
         <v-card-text>
-          <strong>{{ printer?.name }}</strong> is currently printing and may be actively using filament in this slot.
-          Changing filament mid-print can cause a failed print or a jam.
-          <br /><br />
+          <strong>{{ printer?.name }}</strong> is currently printing and may be
+          actively using filament in this slot. Changing filament mid-print can
+          cause a failed print or a jam.<br /><br />
           Are you sure you want to proceed?
         </v-card-text>
         <v-card-actions class="pa-4 pt-0">
           <v-spacer />
           <v-btn @click="printingConfirmDialog = false">Cancel</v-btn>
-          <v-btn color="warning" :loading="printingConfirmLoading" @click="confirmPrintingOverride">Override</v-btn>
+          <v-btn
+            color="warning"
+            :loading="printingConfirmLoading"
+            @click="confirmPrintingOverride"
+            >Override</v-btn
+          >
         </v-card-actions>
       </v-card>
     </v-dialog>
 
     <!-- Configure holder dialog -->
     <v-dialog v-model="configDialog" max-width="480">
-      <v-card rounded="xl" v-if="configTarget">
-        <v-card-title class="pa-4">Configure {{ configTarget.name }}</v-card-title>
+      <v-card v-if="configTarget" rounded="xl">
+        <v-card-title class="pa-4"
+          >Configure {{ configTarget.name }}</v-card-title
+        >
         <v-card-text>
           <v-select
             v-model="configForm.type"
@@ -463,14 +1530,24 @@
                 />
               </v-col>
             </v-row>
-            <v-switch v-model="configForm.hasLoadCell" label="Has Load Cell" density="compact" />
-            <v-switch v-model="configForm.hasNfc" label="Has NFC Reader" density="compact" />
+            <v-switch
+              v-model="configForm.hasLoadCell"
+              label="Has Load Cell"
+              density="compact"
+            />
+            <v-switch
+              v-model="configForm.hasNfc"
+              label="Has NFC Reader"
+              density="compact"
+            />
           </template>
         </v-card-text>
         <v-card-actions class="pa-4 pt-0">
           <v-spacer />
           <v-btn @click="configDialog = false">Cancel</v-btn>
-          <v-btn color="primary" :loading="configuring" @click="confirmConfig">Save</v-btn>
+          <v-btn color="primary" :loading="configuring" @click="confirmConfig"
+            >Save</v-btn
+          >
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -478,16 +1555,118 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, watch, watchEffect } from 'vue';
-import { useRoute } from 'vue-router';
-import PrinterStatusCard from '@/components/cards/PrinterStatusCard.vue';
-import { usePrinterStore } from '@/store/printers';
-import { useSpoolStore } from '@/store/spools';
-import apiClient from '@/services/apiClient';
+defineOptions({ name: "PrinterDetailView" });
+import { ref, computed, onMounted, onActivated, watchEffect } from "vue";
+import { useRoute } from "vue-router";
+import PrinterStatusChip from "@/components/PrinterStatusChip.vue";
+import PrinterForm from "@/components/forms/PrinterForm.vue";
+import { usePrinterStore } from "@/store/printers";
+import { useSpoolStore } from "@/store/spools";
+import { useAuthStore } from "@/store/auth";
+import { useUiStore } from "@/store/ui";
+import apiClient from "@/services/apiClient";
 
 const route = useRoute();
 const printerStore = usePrinterStore();
 const spoolStore = useSpoolStore();
+const authStore = useAuthStore();
+const uiStore = useUiStore();
+// Printer-native file state
+const printerFiles = ref([]);
+const printerFilesLoading = ref(false);
+const printerFilesError = ref(null);
+const printerFilesPending = ref(false); // connect_server: waiting for firmware to respond
+const fileActionError = ref(null);
+const printingFilePath = ref(null);
+const deletingFilePath = ref(null);
+const flashingFilePath = ref(null);
+const flashDialog = ref(false);
+const flashTargetFile = ref(null);
+const thumbnailDialog = ref(false);
+const thumbnailDialogItem = ref(null);
+
+// Drag-drop upload to printer
+const printerFileDragOver = ref(false);
+const printerDropDialog = ref(false);
+const printerDropFile = ref(null);
+let printerDragCounter = 0;
+
+// Job controls
+const jobActionLoading = ref(null); // 'pause' | 'resume' | 'stop' | null
+const jobActionError = ref(null);
+const stopConfirmDialog = ref(false);
+
+// Tune dialog
+const tuneDialog = ref(false);
+const tuneDialogLoading = ref(false);
+const tuneApplying = ref(false);
+const tuneForm = ref({
+  speed: 100,
+  fanSpeed: 0,
+  liveZ: 0,
+  targetBed: 60,
+  tools: [{ tool: 0, flow: 100, targetNozzle: 215, currentNozzle: null }],
+});
+const tuneFormFanPct = computed({
+  get: () => Math.round((tuneForm.value.fanSpeed / 255) * 100),
+  set: (pct) => { tuneForm.value.fanSpeed = Math.round((pct / 100) * 255); },
+});
+
+// True when printer is paused very early (heat soak scenario) — Resume button shows "Skip Heat Soak"
+const isEarlyPause = computed(() =>
+  printer.value?.status === 'PAUSED' &&
+  (printer.value?.currentJobDetails?.axisZ ?? 1) <= 0.3 &&
+  (printer.value?.currentJobDetails?.timePrinting ?? 999) < 120
+);
+
+// True when printer is printing but still heat soaking (Z near 0, early, bed not yet at target)
+const isHeatSoaking = computed(() => {
+  const jd = printer.value?.currentJobDetails;
+  if (printer.value?.status !== 'PRINTING' || !jd) return false;
+  const axisZ = jd.axisZ ?? 1;
+  const timePrinting = jd.timePrinting ?? 999;
+  const tempBed = jd.tempBed ?? null;
+  const targetBed = jd.targetBed ?? null;
+  if (axisZ > 0.3 || timePrinting > 180) return false;
+  // Bed is still heating toward target (more than 5°C away) OR we're very early (< 60s)
+  if (tempBed !== null && targetBed !== null && targetBed > 30 && tempBed < targetBed - 5) return true;
+  return timePrinting < 60;
+});
+
+const maxPrinterFileTools = computed(() =>
+  printer.value?.spoolHolders?.length ?? 0
+);
+
+const printerFileHeaders = computed(() => {
+  const cols = [
+    { title: '', key: 'thumbnail', sortable: false, width: 72 },
+    { title: 'Name', key: 'displayName', sortable: true },
+    { title: 'Size', key: 'size', sortable: true, width: 90 },
+    { title: 'Modified', key: 'timestamp', sortable: true, width: 120 },
+  ];
+  for (let t = 1; t <= maxPrinterFileTools.value; t++) {
+    cols.push({ title: `T${t}`, key: `tool_${t - 1}`, sortable: false, width: 80 });
+  }
+  cols.push({ title: '', key: 'actions', sortable: false, align: 'end', width: 100 });
+  return cols;
+});
+
+function materialColor(str) {
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    hash = str.charCodeAt(i) + ((hash << 5) - hash);
+    hash |= 0;
+  }
+  const hue = Math.abs(hash) % 360;
+  const s = 0.65, l = 0.5;
+  const a = s * Math.min(l, 1 - l);
+  const f = (n) => {
+    const k = (n + hue / 30) % 12;
+    const c = l - a * Math.max(Math.min(k - 3, 9 - k, 1), -1);
+    return Math.round(255 * c).toString(16).padStart(2, '0');
+  };
+  return `#${f(0)}${f(8)}${f(4)}`;
+}
 
 const printer = ref(null);
 const loading = ref(true);
@@ -495,36 +1674,42 @@ const syncing = ref(false);
 const printJobs = ref([]);
 const holderCount = ref(0);
 const settingCount = ref(false);
+const editDialog = ref(false);
+const cameraError = ref(false);
+const cameraToken = computed(() => authStore.token);
 
 const assignDialog = ref(false);
 const assignTarget = ref(null);
 const assignSpoolId = ref(null);
 const assigning = ref(false);
 
-// Staging
 const stageDialog = ref(false);
 const stageTarget = ref(null);
 const stageSpoolId = ref(null);
 const staging = ref(false);
 const reloading = ref(false);
 
-const hasStagedSlots = computed(() =>
-  printer.value?.spoolHolders.some(h => h.stagedSpoolId || h.stagedEmpty) ?? false
+const hasStagedSlots = computed(
+  () =>
+    printer.value?.spoolHolders.some((h) => h.stagedSpoolId || h.stagedEmpty) ??
+    false,
 );
 
-// Holders sorted by slotIndex — matches the stable firmware tool number.
 const sortedHolders = computed(() =>
-  [...(printer.value?.spoolHolders ?? [])].sort((a, b) => (a.slotIndex ?? 0) - (b.slotIndex ?? 0))
+  [...(printer.value?.spoolHolders ?? [])].sort(
+    (a, b) => (a.slotIndex ?? 0) - (b.slotIndex ?? 0),
+  ),
 );
 
-// spoolHolderId of the slot that is currently active (printing/loaded) on the firmware.
-// activeTool is the 0-based firmware tool number, which equals slotIndex.
 const activeHolderId = computed(() => {
   if (printer.value?.activeTool == null) return null;
-  return printer.value.spoolHolders.find(h => h.slotIndex === printer.value.activeTool)?.spoolHolderId ?? null;
+  return (
+    printer.value.spoolHolders.find(
+      (h) => h.slotIndex === printer.value.activeTool,
+    )?.spoolHolderId ?? null
+  );
 });
 
-// Printing-override confirmation
 const printingConfirmDialog = ref(false);
 const printingConfirmLoading = ref(false);
 let pendingOverrideAction = null;
@@ -533,49 +1718,177 @@ const configDialog = ref(false);
 const configTarget = ref(null);
 const configuring = ref(false);
 const configForm = ref({});
-
 const esp32Devices = ref([]);
 
-// Keep local printer ref in sync with store so WebSocket printer:updated events
-// (activeTool, reloadJobState, etc.) are reflected in the UI without polling.
+// Custom firmware (prusalink_buddy) state
+const isSpoolSyncPrinter = computed(() =>
+  printer.value?.features?.includes("spoolsync_settings"),
+);
+
+// Direct load/unload/change buttons — available for both custom buddy firmware and connect_server
+const hasDirectFilamentControl = computed(() =>
+  isSpoolSyncPrinter.value || printer.value?.connectMode === 'connect_server',
+);
+
+// Staging + Begin Reload workflow — buddy filament_reload feature OR connect_server
+const hasFilamentReload = computed(() =>
+  printer.value?.features?.includes('filament_reload') || printer.value?.connectMode === 'connect_server',
+);
+
+const firmwareSettings = ref(null);
+const settingsLoading = ref(false);
+const settingsSaving = ref(false);
+const settingsForm = ref({
+  spoolsync_enabled: false,
+  syslog_host: "",
+  syslog_enabled: false,
+  home_screen_set_ready_mode: false,
+});
+
+// Timelapse state
+const timelapseEnabled = ref(false);
+const timelapseParkX = ref(10);
+const timelapseParkZOffset = ref(5);
+const timelapseToggling = ref(false);
+const timelapseFirmwareError = ref(null);
+const timelapseVideos = ref([]);
+const timelapseVideosLoading = ref(false);
+
+const ledZone = ref("all");
+const ledEffect = ref("solid");
+const ledColorHex = ref("#ffffff");
+const ledSending = ref(false);
+const ledStopping = ref(false);
+const activeEffect = ref(null);
+
+const holderFirmwareLoading = ref({});
+
+const zoneItems = [
+  { title: "All", value: "all" },
+  { title: "LCD", value: "lcd" },
+  { title: "Side Strip", value: "side" },
+  { title: "Tool LEDs (Dwarfs)", value: "dwarfs" },
+];
+const effectItems = [
+  { title: "Solid", value: "solid" },
+  { title: "Pulse", value: "pulse" },
+  { title: "Rainbow", value: "rainbow" },
+  { title: "Police", value: "police" },
+  { title: "Fire", value: "fire" },
+  { title: "Party", value: "party" },
+];
+
 watchEffect(() => {
-  const live = printerStore.printers.find(p => p.printerId === route.params.printerId);
+  const live = printerStore.printers.find(
+    (p) => p.printerId === route.params.printerId,
+  );
   if (live) printer.value = live;
 });
 
+// When firmware responds to SEND_FILE_INFO, update the file list reactively
+watchEffect(() => {
+  const pid = route.params.printerId;
+  const files = printerStore.printerFilesMap[pid];
+  if (files) {
+    printerFiles.value = files;
+    printerFilesPending.value = false;
+  }
+});
+
+let _mountedPrinterId = null;
+
 onMounted(async () => {
-  const [printerData, jobs, spoolsData, devicesData] = await Promise.all([
+  _mountedPrinterId = route.params.printerId;
+  const [printerData, jobs, , devicesData] = await Promise.all([
     printerStore.fetchPrinter(route.params.printerId),
     printerStore.fetchPrintJobs(route.params.printerId),
     spoolStore.fetchSpools(),
-    apiClient.get('/esp32-devices'),
+    apiClient.get("/esp32-devices"),
   ]);
   printer.value = printerData;
-  // Seed the store so watchEffect can react to WebSocket printer:updated events
-  // even when the user navigated directly to this view without loading the printers list.
   printerStore.handlePrinterCreated(printerData);
   printJobs.value = jobs;
   holderCount.value = printerData.spoolHolders.length;
   esp32Devices.value = devicesData.data;
   loading.value = false;
+
+  if (printerData.features?.includes("spoolsync_settings")) {
+    loadFirmwareSettings();
+  }
+  if (printerData.features?.includes("file_print")) {
+    loadPrinterFiles(printerData.printerId);
+  }
+  if (printerData.features?.includes("timelapse")) {
+    // Sync timelapse enabled state from timelapseConfig
+    timelapseEnabled.value = printerData.timelapseConfig?.enabled ?? false;
+    loadTimelapseVideos(printerData.printerId);
+    // Fetch park settings from firmware if available
+    if (printerData.features?.includes("spoolsync_settings")) {
+      printerStore.getFirmwareSettings(printerData.printerId)
+        .then((s) => {
+          timelapseParkX.value = s.timelapse_park_x ?? 10;
+          timelapseParkZOffset.value = s.timelapse_park_z_offset ?? 5;
+        })
+        .catch(() => {});
+    }
+  }
+});
+
+// When navigating back to a cached detail page, refresh printer + jobs data.
+// If the user navigated to a different printer, do a full reload instead.
+onActivated(async () => {
+  if (_mountedPrinterId !== route.params.printerId) {
+    // Different printer — do a full reload
+    _mountedPrinterId = route.params.printerId;
+    loading.value = true;
+    cameraError.value = false;
+    const [printerData, jobs, , devicesData] = await Promise.all([
+      printerStore.fetchPrinter(route.params.printerId),
+      printerStore.fetchPrintJobs(route.params.printerId),
+      spoolStore.fetchSpools(),
+      apiClient.get("/esp32-devices"),
+    ]);
+    printer.value = printerData;
+    printerStore.handlePrinterCreated(printerData);
+    printJobs.value = jobs;
+    holderCount.value = printerData.spoolHolders.length;
+    esp32Devices.value = devicesData.data;
+    loading.value = false;
+    if (printerData.features?.includes("spoolsync_settings")) loadFirmwareSettings();
+    if (printerData.features?.includes("file_print")) loadPrinterFiles(printerData.printerId);
+    if (printerData.features?.includes("timelapse")) {
+      timelapseEnabled.value = printerData.timelapseConfig?.enabled ?? false;
+      loadTimelapseVideos(printerData.printerId);
+    }
+  } else if (!loading.value) {
+    // Same printer returning from navigation — light refresh (no stream interruption)
+    printerStore.fetchPrinter(route.params.printerId).then((p) => {
+      printer.value = p;
+      holderCount.value = p.spoolHolders.length;
+    });
+    printerStore.fetchPrintJobs(route.params.printerId).then((j) => {
+      printJobs.value = j;
+    });
+  }
 });
 
 const availableSpools = computed(() =>
   spoolStore.spools.map((s) => ({
     spoolId: s.spoolId,
-    label: `${s.filamentType?.brand ?? ''} ${s.filamentType?.name ?? ''} · ${s.filamentType?.color ?? 'Standard'}`.trim(),
-  }))
+    label:
+      `${s.filamentType?.brand ?? ""} ${s.filamentType?.name ?? ""} · ${s.filamentType?.color ?? "Standard"}`.trim(),
+  })),
 );
 
-// Group print jobs by file name + start time so multi-spool prints appear together.
 const groupedPrintJobs = computed(() => {
   const groups = new Map();
   for (const job of printJobs.value) {
-    // Round start time to the nearest minute to group concurrent spool records.
     const roundedStart = job.startedAt
-      ? new Date(Math.round(new Date(job.startedAt).getTime() / 60000) * 60000).toISOString()
-      : 'unknown';
-    const key = `${job.fileName ?? ''}::${roundedStart}`;
+      ? new Date(
+          Math.round(new Date(job.startedAt).getTime() / 60000) * 60000,
+        ).toISOString()
+      : "unknown";
+    const key = `${job.fileName ?? ""}::${roundedStart}`;
     if (!groups.has(key)) {
       groups.set(key, {
         key,
@@ -588,11 +1901,37 @@ const groupedPrintJobs = computed(() => {
     const g = groups.get(key);
     g.jobs.push(job);
     g.totalUsed_g += job.filamentUsed_g ?? 0;
-    // Use the latest completedAt for the group header.
     if (job.completedAt > g.completedAt) g.completedAt = job.completedAt;
   }
   return [...groups.values()];
 });
+
+function remainingGrams(holder) {
+  const spool = holder.associatedSpool;
+  if (!spool) return 0;
+  const tare = spool.filamentType?.spoolWeight_g ?? 200;
+  const current = holder.currentWeight_g ?? spool.currentWeight_g ?? 0;
+  return Math.round(Math.max(0, current - tare));
+}
+
+function weightPct(holder) {
+  const spool = holder.associatedSpool;
+  if (!spool) return 0;
+  const tare = spool.filamentType?.spoolWeight_g ?? 200;
+  const net = Math.max(
+    0,
+    (holder.currentWeight_g ?? spool.currentWeight_g ?? 0) - tare,
+  );
+  const init = Math.max(0, spool.initialWeight_g - tare);
+  return init > 0 ? (net / init) * 100 : 0;
+}
+
+function weightColor(holder) {
+  const pct = weightPct(holder);
+  if (pct > 50) return "success";
+  if (pct > 20) return "warning";
+  return "error";
+}
 
 async function handleSync() {
   syncing.value = true;
@@ -602,9 +1941,17 @@ async function handleSync() {
 
 async function applyHolderCount() {
   settingCount.value = true;
-  printer.value = await printerStore.setSpoolHolderCount(route.params.printerId, holderCount.value);
+  printer.value = await printerStore.setSpoolHolderCount(
+    route.params.printerId,
+    holderCount.value,
+  );
   holderCount.value = printer.value.spoolHolders.length;
   settingCount.value = false;
+}
+
+async function onEditSaved() {
+  editDialog.value = false;
+  printer.value = await printerStore.fetchPrinter(route.params.printerId);
 }
 
 function openAssignDialog(holder) {
@@ -615,28 +1962,41 @@ function openAssignDialog(holder) {
 
 async function confirmAssign() {
   if (!assignSpoolId.value) return;
-
-  // If the printer is currently printing, ask for confirmation first
-  if (printer.value?.status === 'PRINTING') {
+  if (printer.value?.status === "PRINTING") {
     pendingOverrideAction = async () => {
-      printer.value = await printerStore.assignSpool(assignTarget.value.spoolHolderId, assignSpoolId.value, true);
+      printer.value = await printerStore.assignSpool(
+        assignTarget.value.spoolHolderId,
+        assignSpoolId.value,
+        true,
+      );
       assignDialog.value = false;
     };
     assignDialog.value = false;
     printingConfirmDialog.value = true;
     return;
   }
-
   assigning.value = true;
-  printer.value = await printerStore.assignSpool(assignTarget.value.spoolHolderId, assignSpoolId.value);
+  printer.value = await printerStore.assignSpool(
+    assignTarget.value.spoolHolderId,
+    assignSpoolId.value,
+  );
   assignDialog.value = false;
   assigning.value = false;
 }
 
 async function handleRemoveSpool(holder) {
-  if (printer.value?.status === 'PRINTING') {
+  // For printers with staged reload, route through staging so the
+  // physical unload is deferred to "Begin Reload" rather than happening immediately.
+  if (hasFilamentReload.value) {
+    await handleStageEmpty(holder);
+    return;
+  }
+  if (printer.value?.status === "PRINTING") {
     pendingOverrideAction = async () => {
-      printer.value = await printerStore.removeSpool(holder.spoolHolderId, true);
+      printer.value = await printerStore.removeSpool(
+        holder.spoolHolderId,
+        true,
+      );
     };
     printingConfirmDialog.value = true;
     return;
@@ -665,7 +2025,10 @@ function openStageDialog(holder) {
 async function confirmStage() {
   if (!stageSpoolId.value) return;
   staging.value = true;
-  printer.value = await printerStore.stageSpool(stageTarget.value.spoolHolderId, stageSpoolId.value);
+  printer.value = await printerStore.stageSpool(
+    stageTarget.value.spoolHolderId,
+    stageSpoolId.value,
+  );
   stageDialog.value = false;
   staging.value = false;
 }
@@ -699,13 +2062,592 @@ function openConfigDialog(holder) {
 
 async function confirmConfig() {
   configuring.value = true;
-  await printerStore.configureHolder(configTarget.value.spoolHolderId, configForm.value);
+  await printerStore.configureHolder(
+    configTarget.value.spoolHolderId,
+    configForm.value,
+  );
   printer.value = await printerStore.fetchPrinter(route.params.printerId);
   configDialog.value = false;
   configuring.value = false;
+}
+
+async function loadFirmwareSettings() {
+  settingsLoading.value = true;
+  try {
+    const data = await printerStore.getFirmwareSettings(route.params.printerId);
+    firmwareSettings.value = data;
+    settingsForm.value = {
+      spoolsync_enabled: data.spoolsync_enabled ?? false,
+      syslog_host: data.syslog_host ?? "",
+      syslog_enabled: data.syslog_enabled ?? false,
+      home_screen_set_ready_mode: data.home_screen_set_ready_mode ?? false,
+    };
+  } catch {
+    // silently fail — printer may be offline
+  } finally {
+    settingsLoading.value = false;
+  }
+}
+
+// ── Job controls ──────────────────────────────────────────────────────────────
+
+async function handlePause() {
+  jobActionLoading.value = 'pause';
+  jobActionError.value = null;
+  try {
+    await printerStore.pauseJob(printer.value.printerId);
+  } catch (err) {
+    jobActionError.value = err.response?.data?.message || 'Could not pause the print.';
+  } finally {
+    jobActionLoading.value = null;
+  }
+}
+
+/** Skips heat soaking: pause the job then immediately resume, which skips the heat-soak wait. */
+async function handleSkipHeatSoak() {
+  jobActionLoading.value = 'pause';
+  jobActionError.value = null;
+  try {
+    await printerStore.pauseJob(printer.value.printerId);
+    // Small delay to let the printer transition to PAUSED before resuming
+    await new Promise((r) => setTimeout(r, 1200));
+    await printerStore.resumeJob(printer.value.printerId);
+  } catch (err) {
+    jobActionError.value = err.response?.data?.message || 'Could not skip heat soaking.';
+  } finally {
+    jobActionLoading.value = null;
+  }
+}
+
+async function handleResume() {
+  jobActionLoading.value = 'resume';
+  jobActionError.value = null;
+  try {
+    await printerStore.resumeJob(printer.value.printerId);
+  } catch (err) {
+    jobActionError.value = err.response?.data?.message || 'Could not resume the print.';
+  } finally {
+    jobActionLoading.value = null;
+  }
+}
+
+async function handleStop() {
+  jobActionLoading.value = 'stop';
+  jobActionError.value = null;
+  try {
+    await printerStore.stopJob(printer.value.printerId);
+    stopConfirmDialog.value = false;
+  } catch (err) {
+    jobActionError.value = err.response?.data?.message || 'Could not stop the print.';
+    stopConfirmDialog.value = false;
+  } finally {
+    jobActionLoading.value = null;
+  }
+}
+
+async function openTuneDialog() {
+  tuneDialogLoading.value = true;
+  try {
+    const extra = await printerStore.getTuneState(printer.value.printerId);
+    const jd = printer.value?.currentJobDetails ?? {};
+    tuneForm.value = {
+      speed:     extra.speed     ?? jd.speed    ?? 100,
+      fanSpeed:  extra.fanSpeed  ?? 0,
+      liveZ:     extra.liveZ     ?? 0,
+      targetBed: extra.targetBed ?? jd.targetBed ?? jd.tempBed ?? 60,
+      tools: extra.tools?.length
+        ? extra.tools
+        : [{ tool: 0, flow: jd.flow ?? 100, targetNozzle: jd.targetNozzle ?? jd.tempNozzle ?? 215, currentNozzle: null }],
+    };
+  } catch { /* non-fatal — open with defaults */ } finally {
+    tuneDialogLoading.value = false;
+  }
+  tuneDialog.value = true;
+}
+
+async function applyTune() {
+  tuneApplying.value = true;
+  try {
+    await printerStore.applyTune(printer.value.printerId, {
+      speed:     tuneForm.value.speed,
+      fanSpeed:  tuneForm.value.fanSpeed,
+      liveZ:     tuneForm.value.liveZ,
+      targetBed: tuneForm.value.targetBed,
+      tools:     tuneForm.value.tools,
+    });
+    tuneDialog.value = false;
+  } catch (err) {
+    jobActionError.value = err.response?.data?.message || 'Tune command failed.';
+  } finally {
+    tuneApplying.value = false;
+  }
+}
+
+async function toggleTimelapse(val) {
+  timelapseToggling.value = true;
+  timelapseFirmwareError.value = null;
+  try {
+    const result = await printerStore.updateTimelapseConfig(printer.value.printerId, { enabled: val });
+    timelapseEnabled.value = val;
+    if (result?.firmwareWarning) {
+      timelapseFirmwareError.value = result.firmwareWarning;
+    }
+  } catch (err) {
+    const msg = err.response?.data?.message;
+    timelapseFirmwareError.value = msg || 'Could not save timelapse setting — check the printer is reachable and the API key is correct.';
+  } finally {
+    timelapseToggling.value = false;
+  }
+}
+
+async function saveTimelapseSettings() {
+  if (!printer.value?.features?.includes("timelapse")) return;
+  await printerStore.updateFirmwareSettings(printer.value.printerId, {
+    timelapse_park_x: timelapseParkX.value,
+    timelapse_park_z_offset: timelapseParkZOffset.value,
+  });
+}
+
+async function loadTimelapseVideos(printerId) {
+  timelapseVideosLoading.value = true;
+  try {
+    timelapseVideos.value = await printerStore.fetchTimelapseVideos(printerId ?? printer.value.printerId);
+  } catch {
+    // silently fail
+  } finally {
+    timelapseVideosLoading.value = false;
+  }
+}
+
+async function saveSettings() {
+  settingsSaving.value = true;
+  try {
+    await printerStore.updateFirmwareSettings(route.params.printerId, {
+      spoolsync_enabled: settingsForm.value.spoolsync_enabled,
+      syslog_host: settingsForm.value.syslog_host || undefined,
+      syslog_enabled: settingsForm.value.syslog_enabled,
+      home_screen_set_ready_mode: settingsForm.value.home_screen_set_ready_mode,
+    });
+    firmwareSettings.value = {
+      ...firmwareSettings.value,
+      ...settingsForm.value,
+    };
+  } finally {
+    settingsSaving.value = false;
+  }
+}
+
+function hexToRgb(hex) {
+  const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+  return result
+    ? {
+        r: parseInt(result[1], 16),
+        g: parseInt(result[2], 16),
+        b: parseInt(result[3], 16),
+      }
+    : { r: 255, g: 255, b: 255 };
+}
+
+async function applyLedEffect() {
+  ledSending.value = true;
+  try {
+    const color = hexToRgb(ledColorHex.value);
+    const result = await printerStore.setLeds(
+      printer.value.printerId,
+      ledEffect.value,
+      color,
+      ledZone.value,
+    );
+    activeEffect.value = result;
+  } finally {
+    ledSending.value = false;
+  }
+}
+
+async function stopLedEffect() {
+  ledStopping.value = true;
+  try {
+    await printerStore.stopLeds(printer.value.printerId);
+    activeEffect.value = null;
+  } finally {
+    ledStopping.value = false;
+  }
+}
+
+async function firmwareLoad(holder) {
+  const id = holder.spoolHolderId;
+  holderFirmwareLoading.value = {
+    ...holderFirmwareLoading.value,
+    [id]: "load",
+  };
+  try {
+    await printerStore.firmwareFilamentLoad(
+      printer.value.printerId,
+      holder.slotIndex ?? 0,
+    );
+  } finally {
+    const copy = { ...holderFirmwareLoading.value };
+    delete copy[id];
+    holderFirmwareLoading.value = copy;
+  }
+}
+
+async function firmwareUnload(holder) {
+  const id = holder.spoolHolderId;
+  holderFirmwareLoading.value = {
+    ...holderFirmwareLoading.value,
+    [id]: "unload",
+  };
+  try {
+    await printerStore.firmwareFilamentUnload(
+      printer.value.printerId,
+      holder.slotIndex ?? 0,
+    );
+  } finally {
+    const copy = { ...holderFirmwareLoading.value };
+    delete copy[id];
+    holderFirmwareLoading.value = copy;
+  }
+}
+
+async function firmwareChange(holder) {
+  const id = holder.spoolHolderId;
+  holderFirmwareLoading.value = {
+    ...holderFirmwareLoading.value,
+    [id]: "change",
+  };
+  try {
+    await printerStore.firmwareFilamentChange(
+      printer.value.printerId,
+      holder.slotIndex ?? 0,
+      true,
+    );
+  } finally {
+    const copy = { ...holderFirmwareLoading.value };
+    delete copy[id];
+    holderFirmwareLoading.value = copy;
+  }
+}
+
+async function loadPrinterFiles(printerId) {
+  printerFilesLoading.value = true;
+  printerFilesError.value = null;
+  printerFilesPending.value = false;
+  fileActionError.value = null;
+  try {
+    const result = await printerStore.listPrinterFiles(printerId ?? printer.value.printerId);
+    // connect_server printers return { files, cached, refreshing, message }
+    // regular printers return a plain array
+    const files = Array.isArray(result) ? result : (result.files ?? []);
+    printerFiles.value = files;
+    if (!Array.isArray(result) && !result.cached) {
+      printerFilesPending.value = true;
+    }
+    // Silently preload full-size thumbnails into the browser cache so the
+    // lightbox opens instantly rather than waiting for the image to fetch.
+    const pid = printerId ?? printer.value.printerId;
+    const tok = cameraToken.value;
+    files
+      .filter((f) => f.hasThumbnail)
+      .forEach((f) => {
+        const img = new Image();
+        img.src = `/api/v1/printers/${pid}/files/thumbnail?path=${encodeURIComponent(f.path)}&token=${tok}`;
+      });
+  } catch (err) {
+    const status = err.response?.status;
+    const msg = err.response?.data?.message;
+    if (status === 503) {
+      printerFilesError.value = msg || 'Printer is offline or not reachable.';
+    } else if (status === 502) {
+      printerFilesError.value = msg || 'Printer returned an error. Check the printer is on and connected.';
+    } else {
+      printerFilesError.value = msg || 'Could not load files from printer.';
+    }
+  } finally {
+    printerFilesLoading.value = false;
+  }
+}
+
+function refreshPrinterFiles() {
+  loadPrinterFiles();
+}
+
+function onPrinterFileDragOver(event) {
+  if (!event.dataTransfer?.types?.includes('Files')) return;
+  printerDragCounter++;
+  printerFileDragOver.value = true;
+}
+
+function onPrinterFileDragLeave() {
+  printerDragCounter--;
+  if (printerDragCounter <= 0) {
+    printerDragCounter = 0;
+    printerFileDragOver.value = false;
+  }
+}
+
+function onPrinterFileDrop(event) {
+  printerDragCounter = 0;
+  printerFileDragOver.value = false;
+  const file = event.dataTransfer?.files[0];
+  if (!file) return;
+  if (!/\.(gcode|bgcode)$/i.test(file.name)) {
+    fileActionError.value = 'Only .gcode and .bgcode files are accepted.';
+    return;
+  }
+  printerDropFile.value = file;
+  printerDropDialog.value = true;
+}
+
+async function confirmPrinterDrop(printAfterUpload) {
+  const file = printerDropFile.value;
+  printerDropDialog.value = false;
+  printerDropFile.value = null;
+  if (!file || !printer.value) return;
+
+  const uploadId = `${printer.value.printerId}_drop_${Date.now()}`;
+  uiStore.startPrintUpload({
+    uploadId,
+    fileName: file.name,
+    printerName: printer.value.name,
+    icon: printAfterUpload ? 'mdi-printer-3d' : 'mdi-upload',
+  });
+
+  const formData = new FormData();
+  formData.append('file', file);
+  formData.append('printAfterUpload', String(printAfterUpload));
+  formData.append('uploadId', uploadId);
+
+  try {
+    await apiClient.post(
+      `/printers/${printer.value.printerId}/printer-files/upload`,
+      formData,
+      { headers: { 'Content-Type': 'multipart/form-data' } },
+    );
+    uiStore.completePrintUpload({ uploadId, withStart: printAfterUpload });
+    loadPrinterFiles();
+  } catch (err) {
+    uiStore.failPrintUpload({ uploadId, message: err.response?.data?.message || 'Failed to upload to printer.' });
+  }
+}
+
+async function startFilePrint(file) {
+  fileActionError.value = null;
+  printingFilePath.value = file.path;
+  try {
+    await printerStore.startPrinterFilePrint(printer.value.printerId, file.path);
+  } catch (err) {
+    fileActionError.value = err.response?.data?.message || err.message || 'Could not start print.';
+  } finally {
+    printingFilePath.value = null;
+  }
+}
+
+async function deleteFromPrinter(file) {
+  deletingFilePath.value = file.path;
+  fileActionError.value = null;
+  try {
+    await printerStore.deletePrinterFile(printer.value.printerId, file.path);
+    printerFiles.value = printerFiles.value.filter((f) => f.path !== file.path);
+  } catch (err) {
+    fileActionError.value = err.response?.data?.message || err.message || 'Could not delete file.';
+  } finally {
+    deletingFilePath.value = null;
+  }
+}
+
+function promptFlashFirmware(file) {
+  flashTargetFile.value = file;
+  flashDialog.value = true;
+}
+
+async function confirmFlashFirmware() {
+  if (!flashTargetFile.value) return;
+  flashingFilePath.value = flashTargetFile.value.path;
+  flashDialog.value = false;
+  fileActionError.value = null;
+  try {
+    await printerStore.flashFirmwareFile(printer.value.printerId, flashTargetFile.value.name);
+  } catch (err) {
+    fileActionError.value = err.response?.data?.message || err.message || 'Could not queue firmware flash.';
+  } finally {
+    flashingFilePath.value = null;
+    flashTargetFile.value = null;
+  }
+}
+
+function formatFileSize(bytes) {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${bytes} B`;
+}
+
+function formatDate(iso) {
+  return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function formatTime(seconds) {
+  if (!seconds) return "";
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  return h > 0 ? `${h}h ${m}m` : `${m}m`;
 }
 
 function formatJobDate(iso) {
   return new Date(iso).toLocaleString();
 }
 </script>
+
+<style scoped>
+/* ── Current job panel ───────────────────────────────────────────────── */
+.job-thumb {
+  width: 100px;
+  min-height: 130px;
+}
+.job-stat {
+  display: flex;
+  align-items: center;
+}
+
+/* ── Hero camera ─────────────────────────────────────────────────────── */
+.hero-camera {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: 16px;
+  overflow: hidden;
+  background: rgba(var(--v-theme-surface-variant), 0.5);
+}
+
+.hero-camera--printing {
+  background: rgba(var(--v-theme-primary), 0.08);
+}
+.hero-camera--error {
+  background: rgba(var(--v-theme-error), 0.08);
+}
+
+.camera-stream {
+  width: 100%;
+  height: 100%;
+  position: relative;
+}
+
+.camera-stream img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.camera-error {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: rgba(var(--v-theme-surface-variant), 0.85);
+}
+
+.camera-placeholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.placeholder-icon {
+  opacity: 0.2;
+}
+
+.print-progress-bar {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+}
+
+/* ── Holder grid ─────────────────────────────────────────────────────── */
+.holder-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px;
+}
+
+.holder-card {
+  border-radius: 12px;
+  border: 1.5px solid rgba(var(--v-border-color), 0.2);
+  background: rgba(var(--v-theme-surface-variant), 0.3);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+
+.holder-card--active {
+  border-color: rgba(var(--v-theme-primary), 0.5);
+  box-shadow: 0 0 0 1px rgba(var(--v-theme-primary), 0.15);
+}
+
+.holder-card--empty {
+  opacity: 0.65;
+  border-style: dashed;
+}
+
+.holder-color-strip {
+  height: 6px;
+  flex-shrink: 0;
+}
+
+.holder-body {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+
+/* ── Firmware action buttons ─────────────────────────────────────────── */
+.firmware-actions {
+  border-top: 1px solid rgba(var(--v-border-color), 0.15);
+}
+
+/* ── LED color input ─────────────────────────────────────────────────── */
+.led-color-input {
+  width: 40px;
+  height: 36px;
+  border-radius: 4px;
+  border: 1px solid rgba(var(--v-border-color), 0.4);
+  cursor: pointer;
+  padding: 2px;
+  flex-shrink: 0;
+  background: none;
+}
+
+/* ── Printer file drag-drop ──────────────────────────────────────────── */
+.printer-files-card {
+  position: relative;
+  transition: border-color 0.15s;
+}
+
+.printer-files-card--dragover {
+  outline: 2px dashed rgba(var(--v-theme-primary), 0.7);
+  outline-offset: -2px;
+}
+
+.printer-drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  border-radius: inherit;
+  background: rgba(var(--v-theme-surface), 0.92);
+  backdrop-filter: blur(4px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+</style>

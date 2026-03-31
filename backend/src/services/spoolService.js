@@ -54,7 +54,7 @@ export async function create(data) {
             density_g_cm3: filamentTypeData.density_g_cm3 ?? null,
             spoolWeight_g: filamentTypeData.spoolWeight_g ?? 200,
             reorderThreshold_g: filamentTypeReorderThreshold_g ?? null,
-            custom: false,
+            custom: filamentTypeData.custom ?? false,
           },
         })
       ).filamentTypeId;
@@ -173,19 +173,56 @@ export async function list({ locationId, printerId, orderStatus, search, materia
   return { items, total, page: pg, pageSize: ps };
 }
 
-export async function listFilters() {
-  const [materials, colors] = await Promise.all([
-    prisma.filamentType.findMany({ distinct: ['material'], select: { material: true }, orderBy: { material: 'asc' } }),
+export async function listFilters({ material, color, locationId, includeSpent } = {}) {
+  const spentFilter = (includeSpent === 'true' || includeSpent === true) ? {} : { status: { not: 'SPENT' } };
+
+  // For each dimension, query what's available given the OTHER two active filters.
+  const spoolsForMaterials = {
+    ...spentFilter,
+    ...(color && { filamentType: { color } }),
+    ...(locationId && { storageLocations: { some: { storageLocationId: locationId } } }),
+  };
+  const spoolsForColors = {
+    ...spentFilter,
+    ...(material && { filamentType: { material } }),
+    ...(locationId && { storageLocations: { some: { storageLocationId: locationId } } }),
+  };
+  const spoolsForLocations = {
+    ...spentFilter,
+    ...((material || color) && { filamentType: { ...(material && { material }), ...(color && { color }) } }),
+  };
+
+  const [materialRows, colorRows, locations] = await Promise.all([
     prisma.filamentType.findMany({
-      distinct: ['color', 'colorHex'],
+      where: { spools: { some: spoolsForMaterials } },
+      select: { material: true },
+      orderBy: { material: 'asc' },
+    }),
+    prisma.filamentType.findMany({
+      where: { color: { not: null }, spools: { some: spoolsForColors } },
       select: { color: true, colorHex: true },
-      where: { color: { not: null } },
-      orderBy: { color: 'asc' },
+      orderBy: [{ color: 'asc' }, { colorHex: 'asc' }],
+    }),
+    prisma.storageLocation.findMany({
+      where: { spools: { some: { spool: spoolsForLocations } } },
+      select: { storageLocationId: true, name: true },
+      orderBy: { name: 'asc' },
     }),
   ]);
+
+  // Deduplicate in JS — Prisma 5.22 rejects distinct+select without the primary key
+  const seenMaterials = new Set();
+  const materials = materialRows
+    .filter(r => !seenMaterials.has(r.material) && seenMaterials.add(r.material))
+    .map(r => r.material);
+
+  const seenColors = new Set();
+  const colors = colorRows.filter(c => !seenColors.has(c.color) && seenColors.add(c.color));
+
   return {
-    materials: materials.map(m => m.material),
-    colors: colors.map(c => ({ color: c.color, colorHex: c.colorHex })),
+    materials,
+    colors,
+    locations: locations.map(l => ({ storageLocationId: l.storageLocationId, name: l.name })),
   };
 }
 

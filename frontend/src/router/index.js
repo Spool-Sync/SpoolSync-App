@@ -59,6 +59,16 @@ const routes = [
     component: () => import("@/views/OrdersView.vue"),
   },
   {
+    path: "/timelapses",
+    name: "Timelapses",
+    component: () => import("@/views/TimelapsesView.vue"),
+  },
+  {
+    path: "/files",
+    name: "Files",
+    component: () => import("@/views/FilesView.vue"),
+  },
+  {
     path: "/esp32-devices",
     name: "Esp32Devices",
     component: () => import("@/views/Esp32DevicesView.vue"),

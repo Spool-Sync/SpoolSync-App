@@ -5,73 +5,115 @@ import { getIO } from "../websocket/index.js";
 const prisma = new PrismaClient();
 const OFDB_BASE = "https://api.openfilamentdatabase.org/api/v1";
 
-// Get unique brands (manufacturers)
+// Get unique brands (manufacturers) — merges OFDB + local custom brands
 export async function listBrands() {
-  const res = await fetch(`${OFDB_BASE}/brands/index.json`);
-  if (!res.ok)
-    throw new Error("Failed to fetch brands from Open Filament Database");
-  const { brands } = await res.json();
-  return brands
-    .map((b) => b.name)
-    .filter(Boolean)
-    .sort((a, b) => a.localeCompare(b));
+  let ofdbBrands = [];
+  try {
+    const res = await fetch(`${OFDB_BASE}/brands/index.json`);
+    if (res.ok) {
+      const { brands } = await res.json();
+      ofdbBrands = brands.map((b) => b.name).filter(Boolean);
+    }
+  } catch { /* OFDB unavailable — continue with local only */ }
+
+  const customRows = await prisma.filamentType.findMany({
+    where: { custom: true },
+    select: { brand: true },
+    distinct: ["brand"],
+  });
+  const customBrands = customRows.map((r) => r.brand).filter(Boolean);
+
+  return [...new Set([...ofdbBrands, ...customBrands])].sort((a, b) =>
+    a.localeCompare(b),
+  );
 }
 
-// Get unique material types for a brand
+// Get unique material types for a brand — merges OFDB + local custom types
 export async function listMaterialTypes(brand) {
-  const res = await fetch(`${OFDB_BASE}/brands/index.json`);
-  if (!res.ok)
-    throw new Error("Failed to fetch brands from Open Filament Database");
-  const { brands } = await res.json();
-  const brandObj = brands.find(
-    (b) => b.name.toLowerCase() === brand.toLowerCase(),
+  let ofdbMaterials = [];
+  try {
+    const res = await fetch(`${OFDB_BASE}/brands/index.json`);
+    if (res.ok) {
+      const { brands } = await res.json();
+      const brandObj = brands.find(
+        (b) => b.name.toLowerCase() === brand.toLowerCase(),
+      );
+      if (brandObj) {
+        const brandDetailRes = await fetch(
+          `${OFDB_BASE}/brands/${brandObj.slug}/index.json`,
+        );
+        if (brandDetailRes.ok) {
+          const brandData = await brandDetailRes.json();
+          ofdbMaterials = (brandData.materials || [])
+            .map((m) => m.material)
+            .filter(Boolean);
+        }
+      }
+    }
+  } catch { /* OFDB unavailable */ }
+
+  const customRows = await prisma.filamentType.findMany({
+    where: { custom: true, brand: { equals: brand, mode: "insensitive" } },
+    select: { material: true },
+    distinct: ["material"],
+  });
+  const customMaterials = customRows.map((r) => r.material).filter(Boolean);
+
+  const merged = [...new Set([...ofdbMaterials, ...customMaterials])].sort((a, b) =>
+    a.localeCompare(b),
   );
-  if (!brandObj) return [];
-  const brandDetailRes = await fetch(
-    `${OFDB_BASE}/brands/${brandObj.slug}/index.json`,
-  );
-  if (!brandDetailRes.ok)
-    throw new Error(
-      "Failed to fetch brand details from Open Filament Database",
-    );
-  const brandData = await brandDetailRes.json();
-  return (brandData.materials || [])
-    .map((m) => m.material)
-    .filter(Boolean)
-    .sort((a, b) => a.localeCompare(b));
+  return merged.length ? merged : ofdbMaterials.length ? ofdbMaterials : customMaterials;
 }
 
-// Get unique material names for a brand and material type
+// Get unique material names for a brand and material type — merges OFDB + local custom
 export async function listMaterials(brand, materialType) {
-  const brandsRes = await fetch(`${OFDB_BASE}/brands/index.json`);
-  if (!brandsRes.ok)
-    throw new Error("Failed to fetch brands from Open Filament Database");
-  const { brands } = await brandsRes.json();
-  const brandObj = brands.find(
-    (b) => b.name.toLowerCase() === brand.toLowerCase(),
+  let ofdbNames = [];
+  try {
+    const brandsRes = await fetch(`${OFDB_BASE}/brands/index.json`);
+    if (brandsRes.ok) {
+      const { brands } = await brandsRes.json();
+      const brandObj = brands.find(
+        (b) => b.name.toLowerCase() === brand.toLowerCase(),
+      );
+      if (brandObj) {
+        const brandDetailRes = await fetch(
+          `${OFDB_BASE}/brands/${brandObj.slug}/index.json`,
+        );
+        if (brandDetailRes.ok) {
+          const brandData = await brandDetailRes.json();
+          const materialObj = (brandData.materials || []).find(
+            (m) => m.material.toLowerCase() === materialType.toLowerCase(),
+          );
+          if (materialObj) {
+            const filamentsRes = await fetch(
+              `${OFDB_BASE}/brands/${brandObj.slug}/materials/${materialObj.slug}/index.json`,
+            );
+            if (filamentsRes.ok) {
+              const filamentsData = await filamentsRes.json();
+              ofdbNames = (filamentsData.filaments || [])
+                .map((f) => f.name)
+                .filter(Boolean);
+            }
+          }
+        }
+      }
+    }
+  } catch { /* OFDB unavailable */ }
+
+  const customRows = await prisma.filamentType.findMany({
+    where: {
+      custom: true,
+      brand: { equals: brand, mode: "insensitive" },
+      material: { equals: materialType, mode: "insensitive" },
+    },
+    select: { name: true },
+    distinct: ["name"],
+  });
+  const customNames = customRows.map((r) => r.name).filter(Boolean);
+
+  return [...new Set([...ofdbNames, ...customNames])].sort((a, b) =>
+    a.localeCompare(b),
   );
-  if (!brandObj) return [];
-  const brandDetailRes = await fetch(
-    `${OFDB_BASE}/brands/${brandObj.slug}/index.json`,
-  );
-  if (!brandDetailRes.ok)
-    throw new Error(
-      "Failed to fetch brand details from Open Filament Database",
-    );
-  const brandData = await brandDetailRes.json();
-  const materialObj = (brandData.materials || []).find(
-    (m) => m.material.toLowerCase() === materialType.toLowerCase(),
-  );
-  if (!materialObj) return [];
-  const filamentsRes = await fetch(
-    `${OFDB_BASE}/brands/${brandObj.slug}/materials/${materialObj.slug}/index.json`,
-  );
-  if (!filamentsRes.ok) return [];
-  const filamentsData = await filamentsRes.json();
-  return (filamentsData.filaments || [])
-    .map((f) => f.name)
-    .filter(Boolean)
-    .sort((a, b) => a.localeCompare(b));
 }
 
 export async function create(data) {

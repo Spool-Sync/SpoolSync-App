@@ -8,6 +8,7 @@
     "endpoints": {
       "status": "/api/v1/status",
       "job_details": "/api/v1/status",
+      "job_info": "/api/v1/job",
       "printer_model": "/api/v1/info"
     },
     "authentication": {
@@ -55,7 +56,17 @@
     "filament_material": {
       "source": "response.body.printer.filament",
       "default": null
-    }
+    },
+    "temp_bed": { "source": "response.body.printer.temp_bed" },
+    "target_bed": { "source": "response.body.printer.target_bed" },
+    "temp_nozzle": { "source": "response.body.printer.temp_nozzle" },
+    "target_nozzle": { "source": "response.body.printer.target_nozzle" },
+    "axis_z": { "source": "response.body.printer.axis_z" },
+    "speed": { "source": "response.body.printer.speed" },
+    "flow": { "source": "response.body.printer.flow" },
+    "fan_hotend": { "source": "response.body.printer.fan_hotend" },
+    "fan_print": { "source": "response.body.printer.fan_print" },
+    "filament_change_in": { "source": "response.body.job.filament_change_in" }
   },
   "connection_fields": [
     {
@@ -96,6 +107,8 @@
   "features": [
     "filament_reload",
     "filament_push",
-    "spoolsync_settings"
+    "spoolsync_settings",
+    "file_print",
+    "timelapse"
   ]
 }

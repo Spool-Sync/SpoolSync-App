@@ -100,11 +100,11 @@
           @click:close="lastCreated = null"
         >
           Spool created!
-          <router-link
-            :to="`/spools/${lastCreated.spoolId}`"
+          <a
             class="ml-2"
-            @click="model = false"
-            >View →</router-link
+            style="cursor:pointer"
+            @click="model = false; uiStore.openSpoolDetail(lastCreated.spoolId)"
+            >View →</a
           >
         </v-alert>
 
@@ -329,13 +329,30 @@
                   >Loading variants…</span
                 >
               </div>
-              <div
-                v-else-if="filteredFilamentTypes.length"
-                class="d-flex flex-wrap ga-2 mb-1"
-              >
+              <div v-else class="d-flex flex-wrap ga-2 mb-1 align-center">
+                <!-- No-color swatch (shown when no variants exist yet) -->
+                <v-tooltip
+                  v-if="!filteredFilamentTypes.length"
+                  text="No color / Unknown"
+                  location="top"
+                >
+                  <template #activator="{ props: tip }">
+                    <div
+                      v-bind="tip"
+                      class="color-swatch"
+                      :class="{ 'color-swatch--active': isSelected({ color: null, colorHex: null }) }"
+                      style="background: #9e9e9e"
+                      @click="selectVariant({ brand: selectedBrand, material: selectedMaterialType, name: selectedMaterial, color: null, colorHex: null, custom: true })"
+                    >
+                      <v-icon v-if="isSelected({ color: null, colorHex: null })" size="14" color="white">mdi-check</v-icon>
+                    </div>
+                  </template>
+                </v-tooltip>
+
+                <!-- Existing swatches -->
                 <v-tooltip
                   v-for="variant in filteredFilamentTypes"
-                  :key="variant.color || variant.filamentTypeId"
+                  :key="variant.color || variant.filamentTypeId || variant.colorHex"
                   :text="variant.color || variant.colorHex || 'Unknown'"
                   location="top"
                 >
@@ -347,12 +364,41 @@
                       :style="{ background: variant.colorHex || '#9e9e9e' }"
                       @click="selectVariant(variant)"
                     >
-                      <v-icon v-if="isSelected(variant)" size="14" color="white"
-                        >mdi-check</v-icon
-                      >
+                      <v-icon v-if="isSelected(variant)" size="14" color="white">mdi-check</v-icon>
                     </div>
                   </template>
                 </v-tooltip>
+
+                <!-- Add color button / inline form -->
+                <v-tooltip v-if="!addColorOpen" text="Add color variant" location="top">
+                  <template #activator="{ props: tip }">
+                    <div
+                      v-bind="tip"
+                      class="color-swatch"
+                      style="background: transparent; border: 2px dashed rgba(128,128,128,0.5);"
+                      @click="addColorOpen = true"
+                    >
+                      <v-icon size="16" color="medium-emphasis">mdi-plus</v-icon>
+                    </div>
+                  </template>
+                </v-tooltip>
+                <template v-else>
+                  <input
+                    v-model="newColorHex"
+                    type="color"
+                    style="width:36px;height:36px;border:none;padding:2px;cursor:pointer;border-radius:50%;background:transparent"
+                  />
+                  <v-text-field
+                    v-model="newColorName"
+                    label="Name (optional)"
+                    variant="outlined"
+                    density="compact"
+                    hide-details
+                    style="max-width:130px"
+                  />
+                  <v-btn size="x-small" color="orange" @click="addCustomColor">Add</v-btn>
+                  <v-btn size="x-small" variant="text" @click="resetAddColor">Cancel</v-btn>
+                </template>
               </div>
               <p
                 v-if="selectedVariant?.color"
@@ -429,6 +475,35 @@
             rows="2"
           />
         </template>
+
+        <!-- Stage to printer holder (available for both flows) -->
+        <template v-if="printerHolderOptions.length">
+          <v-divider class="mt-3 mb-3" />
+          <v-select
+            v-model="selectedStageHolderId"
+            :items="printerHolderOptions"
+            label="Stage to Printer Holder (optional)"
+            variant="outlined"
+            density="compact"
+            prepend-inner-icon="mdi-printer"
+            clearable
+            hide-details
+          />
+          <div
+            v-if="selectedHolderInfo?.stagedSpool"
+            class="text-caption text-medium-emphasis mt-1 ml-1"
+          >
+            <v-icon size="12" class="mr-1">mdi-information-outline</v-icon>
+            Replaces staged: {{ selectedHolderInfo.stagedSpool.filamentType?.name ?? "Unknown" }}
+          </div>
+          <div
+            v-if="stagedSuccess"
+            class="text-caption text-success mt-1 ml-1"
+          >
+            <v-icon size="12" class="mr-1" color="success">mdi-check-circle</v-icon>
+            Staged to {{ stagedSuccess }}
+          </div>
+        </template>
       </v-card-text>
 
       <v-card-actions class="pa-4 pt-0">
@@ -440,13 +515,21 @@
           v-if="knownSpool"
           color="secondary"
           variant="tonal"
-          :to="`/spools/${knownSpool.spoolId}`"
-          @click="model = false"
+          @click="model = false; uiStore.openSpoolDetail(knownSpool.spoolId)"
         >
           View Spool
         </v-btn>
         <v-btn
-          v-else
+          v-if="knownSpool && selectedStageHolderId"
+          color="primary"
+          variant="tonal"
+          :loading="staging"
+          @click="handleStageKnownSpool"
+        >
+          Stage to Printer
+        </v-btn>
+        <v-btn
+          v-if="!knownSpool"
           color="orange"
           :loading="saving"
           :disabled="
@@ -458,7 +541,7 @@
           "
           @click="handleSubmit"
         >
-          Create Spool
+          {{ selectedStageHolderId ? "Create & Stage" : "Create Spool" }}
         </v-btn>
       </v-card-actions>
     </v-card>
@@ -471,6 +554,8 @@ import { useSpoolStore } from "@/store/spools";
 import { useSpoolHolderStore } from "@/store/spoolHolders";
 import { useFilamentTypeStore } from "@/store/filamentTypes";
 import { useAuthStore } from "@/store/auth";
+import { usePrinterStore } from "@/store/printers";
+import { useUiStore } from "@/store/ui";
 import { useFavoriteBrands } from "@/composables/useFavoriteBrands";
 import apiClient from "@/services/apiClient";
 
@@ -490,7 +575,20 @@ const spoolStore = useSpoolStore();
 const spoolHolderStore = useSpoolHolderStore();
 const filamentTypeStore = useFilamentTypeStore();
 const authStore = useAuthStore();
+const printerStore = usePrinterStore();
+const uiStore = useUiStore();
 const { favoriteBrands, toggleFavorite } = useFavoriteBrands();
+
+// ── Form data ──────────────────────────────────────────────────────────────
+// Declared early so watch source functions below can reference it without TDZ.
+const formData = reactive({
+  filamentTypeId: "",
+  initialWeight_g: 1000,
+  currentWeight_g: 1000,
+  nfcTagId: "",
+  notes: "",
+  orderStatus: "IN_STOCK",
+});
 
 // ── OpenPrintTag auto-fill ─────────────────────────────────────────────────
 const optMatching = ref(false);
@@ -653,11 +751,21 @@ watch(
   { immediate: false },
 );
 
-// Stop phone NFC when dialog closes
+// Stop phone NFC when dialog closes; reset staging state
 watch(model, (open) => {
-  if (!open) stopPhoneNfc();
-  // When reopened with an external tag, re-apply it
-  if (open && props.initialNfcTagId) formData.nfcTagId = props.initialNfcTagId;
+  if (!open) {
+    stopPhoneNfc();
+    stagedSuccess.value = null;
+    selectedStageHolderId.value = null;
+  }
+  if (open) {
+    // Re-sync station from preferences each time the dialog opens, so that
+    // a default set in another dialog (SpoolForm, RefillSpoolDialog) is
+    // reflected here rather than showing a stale mount-time value.
+    selectedStationId.value = authStore.preferences.ingestStationId ?? null;
+    // When reopened with an external tag, re-apply it
+    if (props.initialNfcTagId) formData.nfcTagId = props.initialNfcTagId;
+  }
 });
 
 // When the parent changes the initial tag (e.g. different scan result), apply it
@@ -774,6 +882,16 @@ const selectedMaterial = ref("");
 const filteredFilamentTypes = ref([]);
 const selectedVariant = ref(null);
 
+const addColorOpen = ref(false);
+const newColorHex = ref('#888888');
+const newColorName = ref('');
+
+function resetAddColor() {
+  addColorOpen.value = false;
+  newColorHex.value = '#888888';
+  newColorName.value = '';
+}
+
 async function onBrandChange() {
   selectedMaterialType.value = "";
   selectedMaterial.value = "";
@@ -786,6 +904,7 @@ async function onBrandChange() {
   materialTypesLoading.value = false;
   materials.value = [];
   filteredFilamentTypes.value = [];
+  resetAddColor();
 }
 
 async function onMaterialTypeChange() {
@@ -799,18 +918,34 @@ async function onMaterialTypeChange() {
   );
   materialsLoading.value = false;
   filteredFilamentTypes.value = [];
+  resetAddColor();
 }
 
 async function onMaterialChange(material) {
   selectedVariant.value = null;
   formData.filamentTypeId = "";
   filteredFilamentTypes.value = [];
+  resetAddColor();
   await filamentTypeStore.fetchFilamentTypes({
     brand: selectedBrand.value,
     material: selectedMaterialType.value,
     name: material,
   });
   filteredFilamentTypes.value = filamentTypeStore.filamentTypes;
+}
+
+function addCustomColor() {
+  const variant = {
+    brand: selectedBrand.value,
+    material: selectedMaterialType.value,
+    name: selectedMaterial.value,
+    color: newColorName.value || null,
+    colorHex: newColorHex.value,
+    custom: true,
+  };
+  filteredFilamentTypes.value.push(variant);
+  selectVariant(variant);
+  resetAddColor();
 }
 
 function isSelected(variant) {
@@ -826,22 +961,63 @@ function selectVariant(variant) {
   formData.filamentTypeId = variant.filamentTypeId || null;
 }
 
-// ── Form data ──────────────────────────────────────────────────────────────
-const formData = reactive({
-  filamentTypeId: "",
-  initialWeight_g: 1000,
-  currentWeight_g: 1000,
-  nfcTagId: "",
-  notes: "",
-  orderStatus: "IN_STOCK",
-});
-
 const saving = ref(false);
 const lastCreated = ref(null);
+
+// ── Stage to printer holder ─────────────────────────────────────────────────
+const selectedStageHolderId = ref(null);
+const staging = ref(false);
+const stagedSuccess = ref(null); // printer name string on success
+
+const printerHolderOptions = computed(() => {
+  const options = [];
+  for (const printer of printerStore.printers) {
+    const holders = (printer.spoolHolders ?? []).filter(
+      (h) => h.assignmentType === "PRINTER",
+    );
+    for (const holder of holders) {
+      const slotLabel =
+        holder.slotIndex != null ? `Slot ${holder.slotIndex + 1}` : holder.name;
+      options.push({
+        title: `${printer.name} – ${slotLabel}`,
+        value: holder.spoolHolderId,
+      });
+    }
+  }
+  return options;
+});
+
+const selectedHolderInfo = computed(() => {
+  if (!selectedStageHolderId.value) return null;
+  for (const printer of printerStore.printers) {
+    const h = (printer.spoolHolders ?? []).find(
+      (h) => h.spoolHolderId === selectedStageHolderId.value,
+    );
+    if (h) return { ...h, printerName: printer.name };
+  }
+  return null;
+});
+
+async function handleStageKnownSpool() {
+  if (!selectedStageHolderId.value || !knownSpool.value) return;
+  staging.value = true;
+  stagedSuccess.value = null;
+  try {
+    await printerStore.stageSpool(
+      selectedStageHolderId.value,
+      knownSpool.value.spoolId,
+    );
+    stagedSuccess.value = selectedHolderInfo.value?.printerName ?? "printer";
+    selectedStageHolderId.value = null;
+  } finally {
+    staging.value = false;
+  }
+}
 
 // ── Lifecycle ──────────────────────────────────────────────────────────────
 onMounted(async () => {
   brandsLoading.value = true;
+  if (!printerStore.printers.length) printerStore.fetchPrinters();
   const [brandsResult, stationsRes] = await Promise.all([
     filamentTypeStore.fetchBrands(),
     apiClient.get("/spool-holders", {
@@ -904,6 +1080,19 @@ async function handleSubmit() {
     payload.nfcTagId = payload.nfcTagId || null;
     lastCreated.value = await spoolStore.createSpool(payload);
     emit('created', lastCreated.value);
+
+    if (selectedStageHolderId.value && lastCreated.value) {
+      const holderName = selectedHolderInfo.value?.printerName ?? "printer";
+      try {
+        await printerStore.stageSpool(
+          selectedStageHolderId.value,
+          lastCreated.value.spoolId,
+        );
+        stagedSuccess.value = holderName;
+      } catch { /* staging failure is non-fatal */ }
+      selectedStageHolderId.value = null;
+    }
+
     resetForm();
   } finally {
     saving.value = false;
@@ -918,6 +1107,8 @@ function resetForm() {
   filteredFilamentTypes.value = [];
   materialTypes.value = [];
   materials.value = [];
+  resetAddColor();
+  stagedSuccess.value = null;
   Object.assign(formData, {
     filamentTypeId: "",
     initialWeight_g:

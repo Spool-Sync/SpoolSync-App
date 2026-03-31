@@ -7,6 +7,7 @@ import cookieParser from 'cookie-parser';
 import { configurePassport } from './middleware/auth.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import apiRoutes from './routes/index.js';
+import connectRouter from './routes/connect.js';
 
 const app = express();
 
@@ -18,12 +19,13 @@ app.use(helmet());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
-app.use(morgan('dev'));
+app.use(morgan('dev', { skip: (req) => req.path === '/health' }));
 
 configurePassport(passport);
 app.use(passport.initialize());
 
 app.use('/api/v1', apiRoutes);
+app.use('/p', connectRouter);
 
 app.get('/health', (_req, res) => res.json({ status: 'ok' }));
 app.get('/api/version', (_req, res) => res.json({ version: process.env.APP_VERSION || 'dev' }));

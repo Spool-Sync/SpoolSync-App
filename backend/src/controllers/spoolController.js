@@ -40,7 +40,7 @@ export async function getUsageTrendByType(req, res, next) {
 
 export async function listFilters(req, res, next) {
   try {
-    const filters = await spoolService.listFilters();
+    const filters = await spoolService.listFilters(req.query);
     res.json(filters);
   } catch (err) {
     next(err);

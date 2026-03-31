@@ -97,6 +97,38 @@ export async function fetchPrinterInfo(connectionDetails) {
 }
 
 /**
+ * Fetch current firmware settings (spoolsync_enabled, syslog_host, etc.).
+ * Throws on failure so the caller can return a 502.
+ */
+export async function getSettings(connectionDetails) {
+  const url = `${connectionDetails.base_url}/api/v1/settings`;
+  const res = await fetch(url, {
+    headers: buildHeaders(connectionDetails),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: 502 });
+  return res.json();
+}
+
+/**
+ * Update firmware settings (partial update — only provided keys are changed).
+ * Returns the firmware's response JSON, or { ok: true } if the body is empty.
+ * Throws on failure.
+ */
+export async function updateSettings(connectionDetails, settings) {
+  const url = `${connectionDetails.base_url}/api/v1/settings`;
+  const res = await fetch(url, {
+    method: 'PUT',
+    headers: buildHeaders(connectionDetails),
+    body: JSON.stringify(settings),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: 502 });
+  const text = await res.text();
+  try { return JSON.parse(text); } catch { return { ok: true }; }
+}
+
+/**
  * Enable or disable SpoolSync mode on the printer firmware.
  * Failure is non-fatal (logged as warning).
  */
@@ -113,6 +145,31 @@ export async function setSpoolSyncEnabled(connectionDetails, enabled) {
     logger.info(`[spoolSyncFirmware] spoolsync_enabled=${enabled} set on ${connectionDetails.base_url}`);
   } catch (err) {
     logger.warn(`[spoolSyncFirmware] setSpoolSyncEnabled failed: ${err.message}`);
+  }
+}
+
+/**
+ * Send the SpoolSync server URL and printer callback token to the firmware.
+ * The printer stores these and uses them to authenticate callbacks to SpoolSync.
+ * Non-fatal — failure is logged as a warning.
+ *
+ * @param {object} connectionDetails
+ * @param {string} spoolsyncUrl   - External URL of this SpoolSync instance (e.g. "http://192.168.1.10:3000")
+ * @param {string} printerToken   - Raw printer callback token (prt_…)
+ */
+export async function sendSpoolSyncCredentials(connectionDetails, spoolsyncUrl, printerToken) {
+  try {
+    const url = `${connectionDetails.base_url}/api/v1/settings`;
+    const res = await fetch(url, {
+      method: 'PUT',
+      headers: buildHeaders(connectionDetails),
+      body: JSON.stringify({ spoolsync_url: spoolsyncUrl, spoolsync_token: printerToken }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    logger.info(`[spoolSyncFirmware] SpoolSync credentials sent to ${connectionDetails.base_url}`);
+  } catch (err) {
+    logger.warn(`[spoolSyncFirmware] sendSpoolSyncCredentials failed: ${err.message}`);
   }
 }
 
@@ -243,12 +300,40 @@ export async function setLeds(connectionDetails, r, g, b, mode = 'solid', zone =
 }
 
 /**
+ * Fetch per-tool filament sensor state from the firmware.
+ * Returns a map { [toolIndex]: boolean | null } where:
+ *   true  = sensor confirms filament is present (has_filament_surely)
+ *   false = sensor confirms filament is absent  (no_filament_surely)
+ *   null  = sensor disabled / uncalibrated / unknown
+ * Returns null (not a map) on network failure — non-fatal.
+ */
+export async function fetchFilamentSensorState(connectionDetails) {
+  try {
+    const url = `${connectionDetails.base_url}/api/v1/filament/sensor`;
+    const res = await fetch(url, {
+      headers: buildHeaders(connectionDetails),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (!res.ok) return null;
+    const body = await res.json();
+    const map = {};
+    for (const t of body?.tools ?? []) {
+      map[t.tool] = t.has_filament; // true, false, or null
+    }
+    return map;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Push a spool's filament type to a specific tool slot on the firmware.
  * @param {object} connectionDetails
  * @param {number} toolIndex - 0-based tool/slot index
- * @param {object|null} filamentType - FilamentType record (with .material and .colorHex), or null to unload
+ * @param {object|null} filamentType - FilamentType record (with .material and .colorHex), or null to clear
+ * @param {string|null} spoolId - SpoolSync spool ID (CUID) to store on the firmware, or null to clear
  */
-export async function pushFilamentToFirmware(connectionDetails, toolIndex, filamentType) {
+export async function pushFilamentToFirmware(connectionDetails, toolIndex, filamentType, spoolId = null) {
   try {
     const url = `${connectionDetails.base_url}/api/v1/filament`;
     // Use temperature data when available: firmware creates a user filament profile
@@ -269,6 +354,9 @@ export async function pushFilamentToFirmware(connectionDetails, toolIndex, filam
     if (nozzleTemp) body.nozzle_temp = nozzleTemp;
     if (bedTemp) body.bed_temp = bedTemp;
     if (filamentType?.nozzleTempMin) body.preheat_temp = filamentType.nozzleTempMin;
+    // Include the SpoolSync spool ID so the firmware can track which spool is
+    // physically loaded. Absent / null → firmware clears the stored spool_id.
+    if (spoolId) body.spool_id = spoolId;
 
     const res = await fetch(url, {
       method: 'PUT',
@@ -277,8 +365,86 @@ export async function pushFilamentToFirmware(connectionDetails, toolIndex, filam
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    logger.info(`[spoolSyncFirmware] filament pushed tool=${toolIndex} material=${body.material} to ${connectionDetails.base_url}`);
+    logger.info(`[spoolSyncFirmware] filament pushed tool=${toolIndex} material=${body.material} spool=${spoolId ?? 'none'} to ${connectionDetails.base_url}`);
   } catch (err) {
     logger.warn(`[spoolSyncFirmware] pushFilamentToFirmware failed: ${err.message}`);
+  }
+}
+
+/**
+ * Fetch per-tool filament state from the firmware.
+ * Returns an array of { tool, spool_id, material, color } objects, or null on failure.
+ * spool_id and color may be null (not yet assigned / no color set).
+ * This is the "reverse channel" for detecting spool selections made on the printer.
+ */
+export async function fetchFilamentState(connectionDetails) {
+  try {
+    const url = `${connectionDetails.base_url}/api/v1/filament/state`;
+    const res = await fetch(url, {
+      headers: buildHeaders(connectionDetails),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (!res.ok) return null;
+    const body = await res.json();
+    return body?.tools ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Build the compact spool catalog JSON string that the firmware stores in RAM.
+ * Abbreviated field names keep the payload within the firmware's 8 KB buffer
+ * (~90 active spools at ~88 bytes each).
+ *
+ * @param {Array} spools - Array of Spool records with filamentType included
+ * @returns {string} JSON string
+ */
+export function buildCatalogJson(spools) {
+  const entries = spools.map(s => {
+    const ft = s.filamentType;
+    const entry = {
+      id: s.spoolId,
+      b: ft.brand,
+      n: ft.name,
+      m: ft.material,
+      c: ft.colorHex ?? null,
+      w: Math.round(s.currentWeight_g),
+    };
+    const nozzleTemp = ft.nozzleTempMax ?? ft.nozzleTempMin;
+    const bedTemp = ft.bedTempMax ?? ft.bedTempMin;
+    if (nozzleTemp != null) entry.nt = nozzleTemp;
+    if (bedTemp != null) entry.bt = bedTemp;
+    if (ft.nozzleTempMin != null) entry.pt = ft.nozzleTempMin;
+    return entry;
+  });
+  const catalog = JSON.stringify({ spools: entries });
+  if (catalog.length > 8192) {
+    logger.warn(`[spoolSyncFirmware] catalog too large (${catalog.length} bytes > 8192) — firmware will reject it`);
+  }
+  return catalog;
+}
+
+/**
+ * Push a compact spool catalog to the printer firmware via PUT.
+ * Kept for manual / legacy use; the printer normally pulls via GET /printer-callbacks/catalog.
+ *
+ * @param {object} connectionDetails
+ * @param {Array} spools - Array of Spool records with filamentType included
+ */
+export async function pushCatalogToFirmware(connectionDetails, spools) {
+  try {
+    const url = `${connectionDetails.base_url}/api/v1/spoolsync/catalog`;
+    const catalog = buildCatalogJson(spools);
+    const res = await fetch(url, {
+      method: 'PUT',
+      headers: buildHeaders(connectionDetails),
+      body: catalog,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    logger.info(`[spoolSyncFirmware] catalog pushed (${catalog.length} bytes) to ${connectionDetails.base_url}`);
+  } catch (err) {
+    logger.warn(`[spoolSyncFirmware] pushCatalogToFirmware failed: ${err.message}`);
   }
 }

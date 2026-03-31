@@ -199,8 +199,8 @@
                 <v-btn
                   variant="tonal"
                   size="small"
-                  :to="`/spools/${holder.associatedSpool.spoolId}`"
                   prepend-icon="mdi-open-in-app"
+                  @click="uiStore.openSpoolDetail(holder.associatedSpool.spoolId)"
                 >
                   View Spool
                 </v-btn>
@@ -371,6 +371,9 @@ import { useRoute } from "vue-router";
 import { assignmentColor, assignmentIcon, assignmentLabel } from "@/utils/spoolHolderTypes";
 import SpoolHolderForm from "@/components/forms/SpoolHolderForm.vue";
 import { useSpoolHolderStore } from "@/store/spoolHolders";
+import { useUiStore } from "@/store/ui";
+
+const uiStore = useUiStore();
 
 const route = useRoute();
 const spoolHolderStore = useSpoolHolderStore();

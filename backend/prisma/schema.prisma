@@ -60,8 +60,28 @@ model User {
 
   preferences UserPreference?
   customRoles CustomRole[]
+  apiTokens   ApiToken[]
 
   @@map("users")
+}
+
+/// Long-lived API tokens for external integrations and automation.
+/// The raw token (prefix + secret) is only shown once at creation time;
+/// only the SHA-256 hash is persisted.
+model ApiToken {
+  tokenId     String    @id @default(uuid())
+  name        String
+  tokenHash   String    @unique  // SHA-256 hex of the full token string
+  prefix      String             // first 12 chars of the raw token (for display/revocation)
+  permissions String[]           // allowed permission strings (same vocabulary as CustomRole)
+  userId      String?            // null = system/service token
+  lastUsedAt  DateTime?
+  expiresAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  user        User?     @relation(fields: [userId], references: [userId], onDelete: Cascade)
+
+  @@map("api_tokens")
 }
 
 model CustomRole {
@@ -174,17 +194,23 @@ model WeightHistory {
 }
 
 model Printer {
-  printerId         String        @id @default(uuid())
-  name              String
-  type              String
-  connectionDetails Json
-  status            PrinterStatus @default(UNKNOWN)
-  currentJobDetails Json?
-  printingStartedAt DateTime?
-  reloadJobState    Json?
-  activeTool        Int?
-  createdAt         DateTime      @default(now())
-  updatedAt         DateTime      @updatedAt
+  printerId          String        @id @default(uuid())
+  name               String
+  type               String
+  connectionDetails  Json
+  status             PrinterStatus @default(UNKNOWN)
+  currentJobDetails  Json?
+  printingStartedAt  DateTime?
+  reloadJobState     Json?
+  activeTool         Int?
+  cameraUrl          String?
+  timelapseConfig    Json?         // { enabled: bool, frameCount: int, currentJobId: string|null }
+  printerTokenHash   String?       @unique // SHA-256 hex of the printer's callback token
+  connectFingerprint String?       @unique // 50-char hex fingerprint from Prusa Connect protocol
+  connectMode        String?       @default("local") // "local" | "connect_server"
+  pendingCommand     Json?         // next command to return on telemetry POST, then cleared
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
 
   spoolHolders  SpoolHolder[]
   printJobs     PrintJob[]
@@ -292,6 +318,7 @@ model PrintJob {
   fileName       String?
   startedAt      DateTime
   completedAt    DateTime  @default(now())
+  endedAt        DateTime? // set when job finishes/fails (via Connect server telemetry)
   createdAt      DateTime  @default(now())
 
   printer Printer @relation(fields: [printerId], references: [printerId], onDelete: Cascade)
@@ -317,4 +344,19 @@ model Order {
   filamentType FilamentType @relation(fields: [filamentTypeId], references: [filamentTypeId])
 
   @@map("orders")
+}
+
+model PrintFile {
+  fileId        String   @id @default(uuid())
+  name          String
+  storedName    String   @unique
+  size          Int
+  contentType   String
+  printerModel  String?
+  tools         Json?
+  estimatedTime Int?
+  filamentUsed  Float?
+  createdAt     DateTime @default(now())
+
+  @@map("print_files")
 }

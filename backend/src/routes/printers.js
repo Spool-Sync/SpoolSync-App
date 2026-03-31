@@ -1,13 +1,32 @@
 import { Router } from 'express';
+import multer from 'multer';
 import * as printerController from '../controllers/printerController.js';
-import { authenticate, requirePermission } from '../middleware/auth.js';
+import { authenticate, authenticateQuery, requirePermission } from '../middleware/auth.js';
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 500 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const ok = /\.(gcode|bgcode)$/i.test(file.originalname);
+    cb(ok ? null : new Error('Only .gcode and .bgcode files are accepted'), ok);
+  },
+});
 
 const router = Router();
+
+// Routes using authenticateQuery must be before the blanket authenticate middleware
+// because <img src>, <video src> and download links can't send an Authorization header.
+router.get('/:printerId/camera', authenticateQuery, printerController.cameraStream);
+router.get('/:printerId/camera/snapshot', authenticateQuery, printerController.cameraSnapshot);
+router.get('/:printerId/files/thumbnail', authenticateQuery, printerController.proxyFileThumbnail);
+router.get('/:printerId/timelapse/:jobId/:filename', authenticateQuery, printerController.serveTimelapseFile);
 
 router.use(authenticate);
 
 router.post('/', requirePermission('printers:create'), printerController.create);
 router.get('/', requirePermission('printers:view'), printerController.list);
+// Global timelapse listing (must be before /:printerId to avoid param collision)
+router.get('/timelapse', requirePermission('printers:view'), printerController.listAllTimelapses);
 router.get('/:printerId', requirePermission('printers:view'), printerController.getOne);
 router.put('/:printerId', requirePermission('printers:edit'), printerController.update);
 router.delete('/:printerId', requirePermission('printers:delete'), printerController.remove);
@@ -28,8 +47,37 @@ router.delete('/holders/:spoolHolderId/stage-spool', requirePermission('spool_ho
 // Reload flow
 router.post('/:printerId/begin-reload', requirePermission('printers:edit'), printerController.beginReload);
 
+// SpoolSync catalog: push active spool list to printer firmware for on-screen browsing
+router.post('/:printerId/push-catalog', requirePermission('printers:edit'), printerController.pushCatalog);
+
+// Printer-side file management (proxy to PrusaLink API)
+router.get('/:printerId/printer-files', requirePermission('printers:view'), printerController.listPrinterFiles);
+router.post('/:printerId/printer-files/upload', requirePermission('printers:edit'), upload.single('file'), printerController.uploadFileToPrinter);
+router.post('/:printerId/printer-files/print', requirePermission('printers:edit'), printerController.startPrinterFilePrint);
+router.post('/:printerId/printer-files/flash', requirePermission('printers:edit'), printerController.flashFirmwareFile);
+router.delete('/:printerId/printer-files', requirePermission('printers:edit'), printerController.deletePrinterFile);
+
+// Custom firmware (prusalink_buddy) settings + filament commands
+router.get('/:printerId/settings', requirePermission('printers:view'), printerController.getFirmwareSettings);
+router.put('/:printerId/settings', requirePermission('printers:edit'), printerController.updateFirmwareSettings);
+router.post('/:printerId/filament/load', requirePermission('printers:edit'), printerController.firmwareFilamentLoad);
+router.post('/:printerId/filament/unload', requirePermission('printers:edit'), printerController.firmwareFilamentUnload);
+router.post('/:printerId/filament/change', requirePermission('printers:edit'), printerController.firmwareFilamentChange);
+
 // LED light show (easter egg)
 router.put('/:printerId/leds', requirePermission('printers:edit'), printerController.setLeds);
 router.delete('/:printerId/leds', requirePermission('printers:edit'), printerController.stopLeds);
+
+// Timelapse
+router.put('/:printerId/timelapse-config', requirePermission('printers:edit'), printerController.updateTimelapseConfig);
+router.get('/:printerId/timelapse', requirePermission('printers:view'), printerController.listTimelapse);
+router.delete('/:printerId/timelapse/:jobId', requirePermission('printers:edit'), printerController.deleteTimelapse);
+
+// Print job controls (pause / resume / stop) + tune
+router.post('/:printerId/job/pause',  requirePermission('printers:edit'), printerController.pauseJob);
+router.post('/:printerId/job/resume', requirePermission('printers:edit'), printerController.resumeJob);
+router.delete('/:printerId/job',      requirePermission('printers:edit'), printerController.stopJob);
+router.get('/:printerId/tune',        requirePermission('printers:view'), printerController.getTuneState);
+router.put('/:printerId/tune',        requirePermission('printers:edit'), printerController.applyTune);
 
 export default router;

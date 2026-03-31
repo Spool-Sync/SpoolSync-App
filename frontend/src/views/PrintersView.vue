@@ -6,25 +6,67 @@
       <v-btn color="primary" prepend-icon="mdi-plus" @click="showForm = true">Add Printer</v-btn>
     </div>
 
-    <v-text-field
-      v-model="search"
-      label="Search printers"
-      prepend-inner-icon="mdi-magnify"
-      variant="outlined"
-      density="compact"
-      clearable
-      class="mb-4"
-      style="max-width: 400px"
-    />
+    <v-tabs v-model="activeTab" class="mb-4" density="compact">
+      <v-tab value="cards" prepend-icon="mdi-view-grid-outline">Overview</v-tab>
+      <v-tab value="table" prepend-icon="mdi-table">Table</v-tab>
+    </v-tabs>
 
-    <PrinterTable
-      :printers="printerStore.printers"
-      :loading="printerStore.loading"
-      :search="search"
-      @edit="openEdit"
-      @delete="handleDelete"
-      @sync="handleSync"
-    />
+    <v-tabs-window v-model="activeTab">
+      <!-- ── Cards tab ───────────────────────────────────────────────────── -->
+      <v-tabs-window-item value="cards">
+        <div v-if="printerStore.loading && !printerStore.printers.length" class="d-flex justify-center py-12">
+          <v-progress-circular indeterminate color="primary" />
+        </div>
+
+        <div v-else-if="!printerStore.printers.length" class="text-center py-12 text-medium-emphasis">
+          <v-icon size="64" class="mb-3">mdi-printer-3d</v-icon>
+          <div class="text-body-1">No printers added yet.</div>
+          <v-btn color="primary" prepend-icon="mdi-plus" class="mt-4" @click="showForm = true">
+            Add your first printer
+          </v-btn>
+        </div>
+
+        <v-row v-else dense>
+          <v-col
+            v-for="printer in sortedPrinters"
+            :key="printer.printerId"
+            cols="12"
+            sm="6"
+            lg="4"
+            xl="3"
+          >
+            <PrinterCard
+              :printer="printer"
+              @edit="openEdit"
+              @sync="handleSync"
+            />
+          </v-col>
+        </v-row>
+      </v-tabs-window-item>
+
+      <!-- ── Table tab ──────────────────────────────────────────────────── -->
+      <v-tabs-window-item value="table">
+        <v-text-field
+          v-model="search"
+          label="Search printers"
+          prepend-inner-icon="mdi-magnify"
+          variant="outlined"
+          density="compact"
+          clearable
+          class="mb-4"
+          style="max-width: 400px"
+        />
+
+        <PrinterTable
+          :printers="printerStore.printers"
+          :loading="printerStore.loading"
+          :search="search"
+          @edit="openEdit"
+          @delete="handleDelete"
+          @sync="handleSync"
+        />
+      </v-tabs-window-item>
+    </v-tabs-window>
 
     <v-dialog v-model="showForm" max-width="600">
       <PrinterForm
@@ -37,15 +79,26 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue';
+import { ref, computed, onMounted } from 'vue';
 import PrinterTable from '@/components/tables/PrinterTable.vue';
+import PrinterCard from '@/components/PrinterCard.vue';
 import PrinterForm from '@/components/forms/PrinterForm.vue';
 import { usePrinterStore } from '@/store/printers';
 
 const printerStore = usePrinterStore();
+
+const activeTab = ref('cards');
 const showForm = ref(false);
 const editingPrinter = ref(null);
 const search = ref('');
+
+const PRINTER_STATUS_ORDER = { PRINTING: 0, PAUSED: 1, OPERATIONAL: 2, ERROR: 3, OFFLINE: 4, UNKNOWN: 5 };
+
+const sortedPrinters = computed(() =>
+  [...printerStore.printers].sort((a, b) =>
+    (PRINTER_STATUS_ORDER[a.status] ?? 9) - (PRINTER_STATUS_ORDER[b.status] ?? 9)
+  )
+);
 
 onMounted(() => printerStore.fetchPrinters());
 

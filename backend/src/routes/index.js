@@ -10,6 +10,9 @@ import storageLocationRoutes from "./storageLocations.js";
 import orderRoutes from "./orders.js";
 import integrationRoutes from "./integrations.js";
 import esp32DeviceRoutes from "./esp32Devices.js";
+import fileRoutes from "./files.js";
+import apiTokenRoutes from "./apiTokens.js";
+import printerCallbackRoutes from "./printerCallbacks.js";
 
 const router = Router();
 
@@ -24,5 +27,8 @@ router.use("/storage-locations", storageLocationRoutes);
 router.use("/orders", orderRoutes);
 router.use("/integrations", integrationRoutes);
 router.use("/esp32-devices", esp32DeviceRoutes);
+router.use("/files", fileRoutes);
+router.use("/api-tokens", apiTokenRoutes);
+router.use("/printer-callbacks", printerCallbackRoutes);
 
 export default router;
