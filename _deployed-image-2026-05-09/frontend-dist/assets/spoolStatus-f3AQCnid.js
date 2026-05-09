@@ -1,0 +1,1 @@
+var e={IN_STOCK:`success`,REORDER_NEEDED:`warning`,ORDERED:`info`,DELIVERED:`success`};function t(t){return e[t]??`default`}export{t};

@@ -1,0 +1,1 @@
+import{F as e,R as t,g as n}from"./pinia-GIRir3er.js";import{t as r}from"./ui-DtrgM6hY.js";import{b as i,x as a}from"./index-BMRU7DOU.js";var o={__name:`SpoolDetailView`,setup(o){let s=i(),c=a(),l=r();return e(()=>{l.openSpoolDetail(s.params.spoolId),c.replace({name:`Spools`})}),(e,r)=>(t(),n(`div`))}};export{o as default};

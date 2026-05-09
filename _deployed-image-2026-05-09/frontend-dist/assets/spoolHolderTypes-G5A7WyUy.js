@@ -1,0 +1,1 @@
+var e={PRINTER:{color:`blue`,icon:`mdi-printer-3d`,label:`Printer`},STORAGE:{color:`green`,icon:`mdi-archive`,label:`Storage`},INGEST_POINT:{color:`orange`,icon:`mdi-tray-arrow-down`,label:`Ingest Point`}};function t(t){return e[t]?.color??`default`}function n(t){return e[t]?.icon??`mdi-help`}function r(t){return e[t]?.label??t}export{n,r,t};
