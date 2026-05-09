@@ -1,96 +1,108 @@
 /**
  * Printer Callback Routes
  *
- * Endpoints called by the printer firmware using its per-printer token
- * (X-Printer-Token header).  These allow the printer to push state changes
- * back to SpoolSync without SpoolSync needing to poll.
+ * Endpoints called by connect_server printer firmware using its registered
+ * Fingerprint + Token credentials (same as the telemetry endpoint).
  *
- * Authenticated via authenticatePrinterToken — no user session required.
- * req.printer is set to the verified Printer record by the middleware.
- *
- * GET /api/v1/printer-callbacks/catalog
- *   Returns the compact spool catalog JSON; the firmware polls this periodically.
- *
- * POST /api/v1/printer-callbacks (event body):
- *   { event: "spool_selected",  tool: <int>, spool_id: <string> }
- *   { event: "filament_cleared", tool: <int> }
- *   { event: "catalog_request" }  — acknowledged with 204; printer will re-poll
+ * GET  /api/v1/printer-callbacks/catalog              → list of brands with active spools
+ * GET  /api/v1/printer-callbacks/catalog/:brand       → material types for a brand
+ * GET  /api/v1/printer-callbacks/catalog/:brand/:mat  → spools for brand + material
+ * POST /api/v1/printer-callbacks/catalog/assign       → immediately assign a spool to a slot
  */
 
 import { Router } from 'express';
-import { authenticatePrinterToken } from '../middleware/auth.js';
-import { syncSlotSpoolIds } from '../services/printerService.js';
-import { buildCatalogJson } from '../services/spoolSyncFirmwareService.js';
+import { authenticateConnectRequest } from '../services/connectServerService.js';
+import { assignSpoolToHolder } from '../services/printerService.js';
 import { PrismaClient } from '@prisma/client';
-import { getIO } from '../websocket/index.js';
 import logger from '../middleware/logger.js';
 
 const prisma = new PrismaClient();
 const router = Router();
 
-router.use(authenticatePrinterToken);
+// Authenticate requests using the same Fingerprint + Token credentials
+// that the firmware uses for /p/telemetry.
+router.use(async (req, res, next) => {
+  const fingerprint = req.headers['fingerprint'];
+  const token = req.headers['token'];
+  const result = await authenticateConnectRequest(fingerprint, token).catch(() => null);
+  if (!result) return res.status(401).json({ message: 'Unauthorized' });
+  req.printer = result.printer;
+  next();
+});
 
-// GET /api/v1/printer-callbacks/catalog
-// The firmware polls this periodically to keep its in-RAM spool catalog fresh.
-router.get('/catalog', async (req, res, next) => {
+// POST /catalog/assign — registered before /:brand to avoid Express routing conflict.
+// Body: { slot: int, spool_id: string }
+// Immediately assigns the spool to the printer slot and emits printer:updated via WebSocket.
+router.post('/catalog/assign', async (req, res, next) => {
   try {
-    const spools = await prisma.spool.findMany({
-      where: { status: 'ACTIVE' },
-      include: { filamentType: true },
-      orderBy: [
-        { filamentType: { brand: 'asc' } },
-        { filamentType: { material: 'asc' } },
-        { filamentType: { colorHex: 'asc' } },
-      ],
+    const { slot, spool_id } = req.body;
+    if (slot == null || !spool_id) return res.status(400).json({ message: 'slot and spool_id required' });
+
+    const holder = await prisma.spoolHolder.findFirst({
+      where: { attachedPrinterId: req.printer.printerId, slotIndex: slot, assignmentType: 'PRINTER' },
     });
-    const catalog = buildCatalogJson(spools);
-    logger.debug(`[printerCallback] catalog fetched: printer=${req.printer.printerId} spools=${spools.length} bytes=${catalog.length}`);
-    res.setHeader('Content-Type', 'application/json').send(catalog);
+    if (!holder) return res.status(404).json({ message: `No holder at slot ${slot}` });
+
+    await assignSpoolToHolder(holder.spoolHolderId, spool_id, true);
+    logger.info(`[printerCallback] catalog assign: printer=${req.printer.printerId} slot=${slot} spool=${spool_id}`);
+    res.json({ ok: true });
   } catch (err) { next(err); }
 });
 
-router.post('/', async (req, res, next) => {
+// GET /catalog — distinct brands that have at least one active spool.
+router.get('/catalog', async (req, res, next) => {
   try {
-    const printer = req.printer;
-    const { event, tool, spool_id } = req.body ?? {};
+    const rows = await prisma.filamentType.findMany({
+      where: { spools: { some: { status: 'ACTIVE' } } },
+      select: { brand: true },
+      distinct: ['brand'],
+      orderBy: { brand: 'asc' },
+    });
+    logger.debug(`[printerCallback] catalog brands: printer=${req.printer.printerId} count=${rows.length}`);
+    res.json({ brands: rows.map(r => r.brand) });
+  } catch (err) { next(err); }
+});
 
-    switch (event) {
-      case 'spool_selected': {
-        // Printer UI selected a spool from the catalog — sync to DB immediately
-        // instead of waiting for the next poll cycle.
-        if (tool == null || !spool_id) return res.status(400).json({ message: 'tool and spool_id required' });
-        await syncSlotSpoolIds(printer.printerId);
-        logger.info(`[printerCallback] spool_selected: printer=${printer.printerId} tool=${tool} spool=${spool_id}`);
-        return res.status(204).send();
-      }
+// GET /catalog/:brand — material types available for a brand.
+router.get('/catalog/:brand', async (req, res, next) => {
+  try {
+    const brand = decodeURIComponent(req.params.brand);
+    const rows = await prisma.filamentType.findMany({
+      where: { brand, spools: { some: { status: 'ACTIVE' } } },
+      select: { material: true },
+      distinct: ['material'],
+      orderBy: { material: 'asc' },
+    });
+    logger.debug(`[printerCallback] catalog materials: printer=${req.printer.printerId} brand=${brand} count=${rows.length}`);
+    res.json({ materials: rows.map(r => r.material) });
+  } catch (err) { next(err); }
+});
 
-      case 'filament_cleared': {
-        // User manually cleared a slot — clear the DB assignment for that slot.
-        if (tool == null) return res.status(400).json({ message: 'tool required' });
-        const holder = await prisma.spoolHolder.findFirst({
-          where: { attachedPrinterId: printer.printerId, slotIndex: tool },
-        });
-        if (holder) {
-          await prisma.spoolHolder.update({
-            where: { spoolHolderId: holder.spoolHolderId },
-            data: { associatedSpoolId: null },
-          });
-          const { getById } = await import('../services/printerService.js');
-          getIO()?.emit('printer:updated', await getById(printer.printerId));
-        }
-        logger.info(`[printerCallback] filament_cleared: printer=${printer.printerId} tool=${tool}`);
-        return res.status(204).send();
-      }
-
-      case 'catalog_request': {
-        // Printer signals it wants a fresh catalog — it will re-poll GET /catalog.
-        logger.info(`[printerCallback] catalog_request: acknowledged, printer=${printer.printerId} will re-poll`);
-        return res.status(204).send();
-      }
-
-      default:
-        return res.status(400).json({ message: `Unknown event: ${event}` });
-    }
+// GET /catalog/:brand/:material — active spools for a brand + material combination.
+// Response uses abbreviated keys to keep payload small.
+router.get('/catalog/:brand/:material', async (req, res, next) => {
+  try {
+    const brand = decodeURIComponent(req.params.brand);
+    const material = decodeURIComponent(req.params.material);
+    const spools = await prisma.spool.findMany({
+      where: { status: 'ACTIVE', filamentType: { brand, material } },
+      select: {
+        spoolId: true,
+        currentWeight_g: true,
+        filamentType: { select: { name: true, colorHex: true, color: true } },
+      },
+      orderBy: { filamentType: { colorHex: 'asc' } },
+    });
+    logger.debug(`[printerCallback] catalog spools: printer=${req.printer.printerId} brand=${brand} material=${material} count=${spools.length}`);
+    res.json({
+      spools: spools.map(s => ({
+        id: s.spoolId,
+        n: s.filamentType.name,
+        c: s.filamentType.colorHex ?? null,
+        cn: s.filamentType.color ?? null,
+        w: Math.round(s.currentWeight_g),
+      })),
+    });
   } catch (err) { next(err); }
 });
 

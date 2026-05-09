@@ -57,12 +57,11 @@ router.post('/:printerId/printer-files/print', requirePermission('printers:edit'
 router.post('/:printerId/printer-files/flash', requirePermission('printers:edit'), printerController.flashFirmwareFile);
 router.delete('/:printerId/printer-files', requirePermission('printers:edit'), printerController.deletePrinterFile);
 
-// Custom firmware (prusalink_buddy) settings + filament commands
-router.get('/:printerId/settings', requirePermission('printers:view'), printerController.getFirmwareSettings);
-router.put('/:printerId/settings', requirePermission('printers:edit'), printerController.updateFirmwareSettings);
+// Filament commands (queued for connect_server printers)
 router.post('/:printerId/filament/load', requirePermission('printers:edit'), printerController.firmwareFilamentLoad);
 router.post('/:printerId/filament/unload', requirePermission('printers:edit'), printerController.firmwareFilamentUnload);
 router.post('/:printerId/filament/change', requirePermission('printers:edit'), printerController.firmwareFilamentChange);
+router.post('/:printerId/filament/dialog-response', requirePermission('printers:edit'), printerController.firmwareDialogResponse);
 
 // LED light show (easter egg)
 router.put('/:printerId/leds', requirePermission('printers:edit'), printerController.setLeds);

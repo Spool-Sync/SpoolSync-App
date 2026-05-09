@@ -35,21 +35,37 @@ export async function remove(orderId) {
 }
 
 export async function triggerReorder() {
-  const spoolsNeedingReorder = await prisma.spool.findMany({
+  const spools = await prisma.spool.findMany({
     where: { orderStatus: 'REORDER_NEEDED' },
     include: { filamentType: true },
   });
 
-  const results = [];
-  for (const spool of spoolsNeedingReorder) {
-    // TODO: Integrate with fulfillment APIs for one-click ordering
-    results.push({
-      spoolId: spool.spoolId,
-      filamentType: spool.filamentType.name,
-      currentWeight_g: spool.currentWeight_g,
-      action: 'notification_sent',
-    });
+  const byType = new Map();
+  for (const spool of spools) {
+    if (!byType.has(spool.filamentTypeId))
+      byType.set(spool.filamentTypeId, { spool, count: 0 });
+    byType.get(spool.filamentTypeId).count++;
   }
 
-  return { processed: results.length, spools: results };
+  const created = [];
+  for (const { spool, count } of byType.values()) {
+    const order = await prisma.order.create({
+      data: {
+        filamentTypeId: spool.filamentTypeId,
+        quantity: count,
+        unit: 'spools',
+        status: 'ORDERED',
+      },
+      include: { filamentType: true },
+    });
+    created.push(order);
+    getIO()?.emit('order:created', order);
+  }
+
+  await prisma.spool.updateMany({
+    where: { orderStatus: 'REORDER_NEEDED' },
+    data: { orderStatus: 'ORDERED' },
+  });
+
+  return { processed: created.length, orders: created };
 }

@@ -1,7 +1,7 @@
 /**
  * Printer File Service
  *
- * Proxies file management operations to PrusaLink (Buddy firmware) printers.
+ * Proxies file management operations to PrusaLink printers.
  *
  * Discovered API (verified against MK4 / prusa-mk4.prague.local):
  *
@@ -24,7 +24,7 @@ import { getById } from './printerService.js';
 import logger from '../middleware/logger.js';
 
 const TIMEOUT_MS = 10_000;
-const SUPPORTED_TYPES = new Set(['prusalink', 'prusalink_buddy']);
+const SUPPORTED_TYPES = new Set(['prusalink']);
 
 function normalizeBaseUrl(url) {
   return url ? url.replace(/\/+$/, '') : url;

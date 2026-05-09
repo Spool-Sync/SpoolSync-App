@@ -1,5 +1,6 @@
 {
   "name": "PrusaLink",
+  "displayName": "PrusaLink",
   "id": "prusalink",
   "version": "1.0.0",
   "description": "Integration for Prusa printers via PrusaLink local API (runs directly on the printer or a Raspberry Pi on your network).",

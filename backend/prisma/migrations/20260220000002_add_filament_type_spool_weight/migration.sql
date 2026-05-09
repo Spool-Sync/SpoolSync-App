@@ -1,0 +1,1 @@
+ALTER TABLE "filament_types" ADD COLUMN "spoolWeight_g" DOUBLE PRECISION NOT NULL DEFAULT 200;

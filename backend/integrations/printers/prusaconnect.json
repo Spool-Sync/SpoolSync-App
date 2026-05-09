@@ -1,5 +1,6 @@
 {
   "name": "PrusaConnect",
+  "displayName": "PrusaConnect",
   "id": "prusaconnect",
   "version": "1.0.0",
   "description": "Integration for Prusa printers via PrusaConnect cloud API.",

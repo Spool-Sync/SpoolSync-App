@@ -1,7 +1,6 @@
 import path from 'path';
 import * as printerService from '../services/printerService.js';
 import * as printerLedService from '../services/printerLedService.js';
-import * as firmwareService from '../services/spoolSyncFirmwareService.js';
 import * as printerFileService from '../services/printerFileService.js';
 import { uploadDirectToPrinter } from '../services/printerPrintService.js';
 import * as printerControlService from '../services/printerControlService.js';
@@ -204,63 +203,46 @@ export async function dissociateSpoolHolder(req, res, next) {
   }
 }
 
-export async function getFirmwareSettings(req, res, next) {
-  try {
-    const printer = await printerService.getById(req.params.printerId);
-    if (!firmwareService.isBuddyPrinter(printer))
-      return res.status(400).json({ message: 'Requires prusalink_buddy firmware' });
-    res.json(await firmwareService.getSettings(printer.connectionDetails));
-  } catch (err) { next(err); }
-}
-
-export async function updateFirmwareSettings(req, res, next) {
-  try {
-    const printer = await printerService.getById(req.params.printerId);
-    if (!firmwareService.isBuddyPrinter(printer))
-      return res.status(400).json({ message: 'Requires prusalink_buddy firmware' });
-    res.json(await firmwareService.updateSettings(printer.connectionDetails, req.body));
-  } catch (err) { next(err); }
-}
-
 export async function firmwareFilamentLoad(req, res, next) {
   try {
     const printer = await printerService.getById(req.params.printerId);
-    if (printer.connectMode === 'connect_server') {
-      await queueFilamentLoad(printer.printerId, req.body.tool ?? 0);
-      return res.status(202).json({ queued: true, message: 'Filament load queued, executes within 30s' });
-    }
-    if (!firmwareService.isBuddyPrinter(printer))
-      return res.status(400).json({ message: 'Requires prusalink_buddy firmware or connect_server mode' });
-    const ok = await firmwareService.triggerFilamentLoad(printer.connectionDetails, req.body.tool ?? 0);
-    res.json({ ok });
+    if (printer.connectMode !== 'connect_server')
+      return res.status(400).json({ message: 'Requires connect_server firmware' });
+    await queueFilamentLoad(printer.printerId, req.body.tool ?? 0);
+    res.status(202).json({ queued: true, message: 'Filament load queued, executes within 30s' });
   } catch (err) { next(err); }
 }
 
 export async function firmwareFilamentUnload(req, res, next) {
   try {
     const printer = await printerService.getById(req.params.printerId);
-    if (printer.connectMode === 'connect_server') {
-      await queueFilamentUnload(printer.printerId, req.body.tool ?? 0);
-      return res.status(202).json({ queued: true, message: 'Filament unload queued, executes within 30s' });
-    }
-    if (!firmwareService.isBuddyPrinter(printer))
-      return res.status(400).json({ message: 'Requires prusalink_buddy firmware or connect_server mode' });
-    const ok = await firmwareService.triggerFilamentUnload(printer.connectionDetails, req.body.tool ?? 0);
-    res.json({ ok });
+    if (printer.connectMode !== 'connect_server')
+      return res.status(400).json({ message: 'Requires connect_server firmware' });
+    await queueFilamentUnload(printer.printerId, req.body.tool ?? 0);
+    res.status(202).json({ queued: true, message: 'Filament unload queued, executes within 30s' });
   } catch (err) { next(err); }
 }
 
 export async function firmwareFilamentChange(req, res, next) {
   try {
     const printer = await printerService.getById(req.params.printerId);
-    if (printer.connectMode === 'connect_server') {
-      await queueFilamentChange(printer.printerId, req.body.tool ?? 0);
-      return res.status(202).json({ queued: true, message: 'Filament change queued, executes within 30s' });
-    }
-    if (!firmwareService.isBuddyPrinter(printer))
-      return res.status(400).json({ message: 'Requires prusalink_buddy firmware or connect_server mode' });
-    const ok = await firmwareService.triggerFilamentChange(printer.connectionDetails, req.body.tool ?? 0, !!req.body.replace);
-    res.json({ ok });
+    if (printer.connectMode !== 'connect_server')
+      return res.status(400).json({ message: 'Requires connect_server firmware' });
+    await queueFilamentChange(printer.printerId, req.body.tool ?? 0);
+    res.status(202).json({ queued: true, message: 'Filament change queued, executes within 30s' });
+  } catch (err) { next(err); }
+}
+
+export async function firmwareDialogResponse(req, res, next) {
+  try {
+    const printer = await printerService.getById(req.params.printerId);
+    if (printer.connectMode !== 'connect_server')
+      return res.status(400).json({ message: 'Requires connect_server firmware' });
+    const { dialog_id, button } = req.body;
+    if (!dialog_id || !button)
+      return res.status(400).json({ message: 'dialog_id and button are required' });
+    await queueCommand(printer.printerId, { command: 'DIALOG_ACTION', kwargs: { dialog_id, button } });
+    res.status(202).json({ queued: true });
   } catch (err) { next(err); }
 }
 
@@ -387,17 +369,7 @@ export async function updateTimelapseConfig(req, res, next) {
       data: { timelapseConfig: newCfg },
     });
 
-    // Mirror to firmware if this is a buddy printer
-    let firmwareWarning = null;
-    if (firmwareService.isBuddyPrinter(existing)) {
-      await firmwareService.updateSettings(existing.connectionDetails, { timelapse_enabled: !!enabled })
-        .catch((err) => {
-          logger.warn(`[timelapse] Failed to mirror enabled flag to firmware: ${err.message}`);
-          firmwareWarning = `Setting saved, but could not update firmware (${err.message}). Check the printer API key.`;
-        });
-    }
-
-    res.json({ ...updated, firmwareWarning });
+    res.json(updated);
   } catch (err) { next(err); }
 }
 

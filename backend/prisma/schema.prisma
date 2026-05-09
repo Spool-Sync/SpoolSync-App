@@ -58,9 +58,10 @@ model User {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  preferences UserPreference?
-  customRoles CustomRole[]
-  apiTokens   ApiToken[]
+  preferences        UserPreference?
+  customRoles        CustomRole[]
+  apiTokens          ApiToken[]
+  webauthnCredentials WebAuthnCredential[]
 
   @@map("users")
 }
@@ -82,6 +83,22 @@ model ApiToken {
   user        User?     @relation(fields: [userId], references: [userId], onDelete: Cascade)
 
   @@map("api_tokens")
+}
+
+/// WebAuthn credentials (passkeys) for passwordless authentication
+model WebAuthnCredential {
+  credentialId   String   @id // Base64URL encoded credential ID
+  userId         String
+  credentialData Json    // Serialized credential public key and metadata
+  signCount      Int     @default(0) // Counter for cloned credential detection
+  nickname       String? // User-friendly name for the credential
+  createdAt      DateTime @default(now())
+  lastUsedAt     DateTime?
+
+  user User @relation(fields: [userId], references: [userId], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("webauthn_credentials")
 }
 
 model CustomRole {
@@ -359,4 +376,18 @@ model PrintFile {
   createdAt     DateTime @default(now())
 
   @@map("print_files")
+}
+
+model AppLog {
+  logId     String   @id @default(uuid())
+  level     String   // info | warn | error
+  message   String
+  platform  String?  // ios | android | web
+  meta      Json?    // arbitrary metadata (screen, appVersion, etc.)
+  socketId  String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([level])
+  @@map("app_logs")
 }

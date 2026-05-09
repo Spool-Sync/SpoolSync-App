@@ -1,5 +1,6 @@
 {
   "name": "PrusaLink – SpoolSync Connect Server",
+  "displayName": "Connect Server",
   "id": "prusalink_connect_server",
   "version": "1.0.0",
   "description": "Prusa printer reporting directly to SpoolSync via the Prusa Connect protocol. The printer firmware mirrors its telemetry to SpoolSync alongside the regular Prusa Connect cloud — no custom firmware API routes required.",
@@ -31,10 +32,10 @@
     "UNKNOWN": "Unknown"
   },
   "capabilities": {
-    "supports_reload_command": false,
+    "supports_reload_command": true,
     "push_mode": true
   },
-  "features": ["set_ready", "file_print", "filament_match", "remote_control"],
+  "features": ["set_ready", "file_print", "filament_match", "remote_control", "filament_reload", "filament_push"],
   "contributor": {
     "name": "SpoolSync",
     "github_username": "spoolsync",

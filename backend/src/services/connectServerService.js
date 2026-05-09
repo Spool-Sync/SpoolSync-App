@@ -4,6 +4,7 @@ import { getIO } from '../websocket/index.js';
 import { setSpoolHolderCount } from './printerService.js';
 import { cacheGet, cacheSet } from '../utils/cache.js';
 import { parseToolsFromDisplayName } from './printerFileService.js';
+import { saveLog } from './logService.js';
 
 const prisma = new PrismaClient();
 
@@ -20,17 +21,18 @@ const sizeQueue = new Map();      // printerId → [filename, ...]
 const thumbnailQueue = new Map(); // printerId → [filename, ...]
 
 function getNextEnrichmentCommand(printerId) {
-  const sq = sizeQueue.get(printerId);
-  if (sq?.length) {
-    const filename = sq.shift();
-    if (sq.length === 0) sizeQueue.delete(printerId);
-    return { command: 'STAT_FILE', kwargs: { path: filename } };
-  }
+  // Thumbnails first — visually important and users see them immediately
   const tq = thumbnailQueue.get(printerId);
   if (tq?.length) {
     const filename = tq.shift();
     if (tq.length === 0) thumbnailQueue.delete(printerId);
     return { command: 'FETCH_THUMBNAIL', kwargs: { path: filename } };
+  }
+  const sq = sizeQueue.get(printerId);
+  if (sq?.length) {
+    const filename = sq.shift();
+    if (sq.length === 0) sizeQueue.delete(printerId);
+    return { command: 'STAT_FILE', kwargs: { path: filename } };
   }
   return null;
 }
@@ -135,6 +137,7 @@ export async function processTelemetry(printer, body) {
     ...(printer.currentJobDetails ?? {}),
     connectState,
     jobId,
+    fileName: jobName ?? printer.currentJobDetails?.fileName ?? null,
     progress: body.progress ?? null,
     timeRemaining: body.time_remaining ?? null,
     tempNozzle: body.temp_nozzle ?? null,
@@ -144,6 +147,13 @@ export async function processTelemetry(printer, body) {
     material: body.material ?? null,
     activeSlot: body.active_slot ?? 0,
     slotCount: body.slot_count ?? 1,
+    // Per-tool temperatures [{slot, temp, material}, ...] — only sent by connect_server firmware
+    toolTemps: Array.isArray(body.tools) ? body.tools : (printer.currentJobDetails?.toolTemps ?? null),
+    // Whether a filament load/unload FSM is currently active on the printer
+    filamentOpActive: body.filament_op_active ?? false,
+    filamentOpPhase: body.filament_op_phase ?? null,
+    filamentDialogId: body.filament_dialog_id ?? null,
+    filamentOpButtons: Array.isArray(body.filament_op_buttons) ? body.filament_op_buttons : null,
     // preserve cached file list across telemetry cycles
     files: printer.currentJobDetails?.files ?? null,
     lastTelemetryAt: new Date().toISOString(),
@@ -234,14 +244,71 @@ export async function processTelemetry(printer, body) {
     currentJobDetails,
   });
 
+  // Reverse channel: sync spool selections made on the printer LCD back to the DB.
+  // Firmware sends the full slot_spools array every 30 min and on any change.
+  if (Array.isArray(body.slot_spools) && body.slot_spools.length > 0) {
+    await _syncSlotSpools(printer.printerId, body.slot_spools);
+  }
+
   // User-triggered commands (pause/resume/etc.) take priority;
   // otherwise drain one item from the async enrichment queues.
   return pendingCommand ?? getNextEnrichmentCommand(printer.printerId);
 }
 
+// Sync per-slot spool_id values reported by the firmware into the DB.
+// Entries with no spool_id are ignored (slot untracked / physically unloaded).
+async function _syncSlotSpools(printerId, slotSpools) {
+  const holders = await prisma.spoolHolder.findMany({
+    where: { attachedPrinterId: printerId, assignmentType: 'PRINTER' },
+  });
+
+  let changed = false;
+  for (const { slot, spool_id: firmwareSpoolId } of slotSpools) {
+    if (!firmwareSpoolId) continue;
+    const holder = holders.find(h => h.slotIndex === slot);
+    if (!holder || holder.associatedSpoolId === firmwareSpoolId) continue;
+
+    const spool = await prisma.spool.findUnique({
+      where: { spoolId: firmwareSpoolId },
+      select: { spoolId: true },
+    });
+    if (!spool) continue;
+
+    // Move spool off any other holder first
+    await prisma.spoolHolder.updateMany({
+      where: { associatedSpoolId: firmwareSpoolId, NOT: { spoolHolderId: holder.spoolHolderId } },
+      data: { associatedSpoolId: null },
+    });
+    await prisma.spoolHolder.update({
+      where: { spoolHolderId: holder.spoolHolderId },
+      data: { associatedSpoolId: firmwareSpoolId },
+    });
+    changed = true;
+  }
+
+  if (changed) {
+    const { getById } = await import('./printerService.js');
+    getIO()?.emit('printer:updated', await getById(printerId));
+  }
+}
+
 // Process an incoming event (INFO, JOB_INFO, FILE_INFO, FINISHED, etc.)
 export async function processEvent(printer, body) {
   const eventType = body.event?.toUpperCase();
+
+  if (eventType === 'LOG') {
+    const { level = 'info', message = '' } = body.data ?? {};
+    const validLevel = ['info', 'warn', 'error'].includes(level) ? level : 'info';
+    saveLog({
+      level: validLevel,
+      message: String(message).slice(0, 500),
+      platform: 'printer',
+      meta: { printerId: printer.printerId, printerName: printer.name },
+    })
+      .then((log) => getIO()?.emit('log:new', log))
+      .catch(() => {});
+    return;
+  }
 
   if (eventType === 'FILE_INFO') {
     // Normalize raw firmware file entries into the frontend's expected shape
@@ -329,6 +396,19 @@ export async function processEvent(printer, body) {
   } else if (eventType === 'JOB_INFO') {
     const jobData = body.data ?? {};
     const fileName = jobData.display_name ?? jobData.path ?? null;
+    // Update currentJobDetails.fileName so the UI shows the correct name
+    if (fileName) {
+      const existingDetails = printer.currentJobDetails ?? {};
+      await prisma.printer.update({
+        where: { printerId: printer.printerId },
+        data: { currentJobDetails: { ...existingDetails, fileName } },
+      });
+      getIO()?.emit('printer:status_update', {
+        printerId: printer.printerId,
+        status: printer.status,
+        currentJobDetails: { ...existingDetails, fileName },
+      });
+    }
     // Create a print job record if none is open for this printer
     const existing = await prisma.printJob.findFirst({
       where: { printerId: printer.printerId, endedAt: null },
@@ -379,15 +459,63 @@ export async function queueGcode(printerId, gcode) {
   await queueCommand(printerId, { command: 'Gcode', kwargs: { gcode } });
 }
 
-// Filament operations — GCode commands queued for connect-mode printers
-export async function queueFilamentLoad(printerId, slot = 0) {
-  return queueGcode(printerId, `M701 T${slot}`);
+// Convert "#RRGGBB" hex color string to RGB integer for M701 O / M600 C params.
+function hexColorToRgbInt(hex) {
+  if (!hex) return null;
+  const clean = hex.replace(/^#/, '');
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return null;
+  return parseInt(clean, 16);
+}
+
+// Push filament type metadata to a specific tool slot on a connect_server printer.
+// The firmware stores this so the load dialog can display brand/type/color info.
+// String values are capped to match firmware fixed-size buffers (XL OOM guard).
+export async function queueFilamentPush(printerId, toolIndex, filamentType, spoolId = null) {
+  const kwargs = { tool: toolIndex };
+  if (filamentType) {
+    kwargs.material = (filamentType.material ?? '').slice(0, 16);
+    kwargs.color = (filamentType.colorHex ?? '').slice(0, 8);
+    if (filamentType.brand) kwargs.brand = filamentType.brand.slice(0, 32);
+    if (filamentType.color) kwargs.color_name = filamentType.color.slice(0, 32);
+    const nozzleTemp = filamentType.nozzleTempMax ?? filamentType.nozzleTempMin;
+    const bedTemp = filamentType.bedTempMax ?? filamentType.bedTempMin;
+    if (nozzleTemp != null) kwargs.nozzle_temp = nozzleTemp;
+    if (bedTemp != null) kwargs.bed_temp = bedTemp;
+    if (filamentType.nozzleTempMin != null) kwargs.preheat_temp = filamentType.nozzleTempMin;
+  }
+  if (spoolId) kwargs.spool_id = spoolId.slice(0, 32);
+  return queueCommand(printerId, { command: 'SET_FILAMENT', kwargs });
+}
+
+// Filament operations — GCode commands queued for connect-mode printers.
+// When filamentType is provided, the gcode includes S"<material>" so the firmware
+// can pre-select the type, auto-preheat, and display what to load in the dialog.
+export async function queueFilamentLoad(printerId, slot = 0, filamentType = null) {
+  // W1 = preheat with cancel option; S = pre-select material; O = color as RGB int
+  let gcode = `M701 T${slot} W1`;
+  if (filamentType?.material) {
+    gcode += ` S"${filamentType.material}"`;
+  }
+  if (filamentType?.colorHex) {
+    const rgb = hexColorToRgbInt(filamentType.colorHex);
+    if (rgb != null) gcode += ` O${rgb}`;
+  }
+  return queueGcode(printerId, gcode);
 }
 export async function queueFilamentUnload(printerId, slot = 0) {
   return queueGcode(printerId, `M702 T${slot}`);
 }
-export async function queueFilamentChange(printerId, slot = 0) {
-  return queueGcode(printerId, `M600 T${slot}`);
+export async function queueFilamentChange(printerId, slot = 0, filamentType = null) {
+  // S = pre-select material type; C = color as RGB int
+  let gcode = `M600 T${slot}`;
+  if (filamentType?.material) {
+    gcode += ` S"${filamentType.material}"`;
+  }
+  if (filamentType?.colorHex) {
+    const rgb = hexColorToRgbInt(filamentType.colorHex);
+    if (rgb != null) gcode += ` C${rgb}`;
+  }
+  return queueGcode(printerId, gcode);
 }
 
 // Print control — Connect protocol command names

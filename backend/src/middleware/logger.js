@@ -1,4 +1,35 @@
 import winston from 'winston';
+import Transport from 'winston-transport';
+
+// Lazy-loaded to avoid circular imports and allow Prisma to initialise first.
+let _saveLog = null;
+async function getSaveLog() {
+  if (!_saveLog) {
+    const mod = await import('../services/logService.js');
+    _saveLog = mod.saveLog;
+  }
+  return _saveLog;
+}
+
+class DbTransport extends Transport {
+  log(info, callback) {
+    // Skip debug-level noise in the DB.
+    if (info.level === 'debug') {
+      callback();
+      return;
+    }
+
+    setImmediate(() => {
+      getSaveLog()
+        .then((saveLog) =>
+          saveLog({ level: info.level, message: info.message, platform: 'server' })
+        )
+        .catch(() => {}); // never let log persistence crash the app
+    });
+
+    callback();
+  }
+}
 
 const logger = winston.createLogger({
   level: process.env.NODE_ENV === 'production' ? 'info' : 'debug',
@@ -8,7 +39,10 @@ const logger = winston.createLogger({
     winston.format.colorize(),
     winston.format.simple()
   ),
-  transports: [new winston.transports.Console()],
+  transports: [
+    new winston.transports.Console(),
+    new DbTransport(),
+  ],
 });
 
 export default logger;

@@ -3,7 +3,7 @@
  *
  * Uploads a file to a PrusaLink printer and optionally starts printing.
  *
- * Supported integration types: prusalink, prusalink_buddy
+ * Supported integration types: prusalink
  */
 
 import { readFile } from 'fs/promises';
@@ -15,7 +15,7 @@ import logger from '../middleware/logger.js';
 
 const UPLOAD_TIMEOUT_MS = 10 * 60_000; // 10 minutes
 const CHUNK_SIZE = 256 * 1024; // 256 KB
-const SUPPORTED_TYPES = new Set(['prusalink', 'prusalink_buddy']);
+const SUPPORTED_TYPES = new Set(['prusalink']);
 
 /**
  * Wrap a Buffer in a ReadableStream that emits Socket.IO progress events.
@@ -107,7 +107,7 @@ async function uploadBufferToPrinter(printer, buffer, filename, { printAfterUplo
 export async function printFileOnPrinter(printerId, fileId, { printAfterUpload = true, uploadId = null } = {}) {
   const printer = await getPrinter(printerId);
   if (!SUPPORTED_TYPES.has(printer.type)) {
-    throw Object.assign(new Error('File printing requires a prusalink or prusalink_buddy printer'), { status: 400 });
+    throw Object.assign(new Error('File printing requires a prusalink printer'), { status: 400 });
   }
   const { file, filePath } = await getFilePath(fileId);
   const buffer = await readFile(filePath);
@@ -118,7 +118,7 @@ export async function printFileOnPrinter(printerId, fileId, { printAfterUpload =
 export async function uploadDirectToPrinter(printerId, buffer, filename, { printAfterUpload = false, uploadId = null } = {}) {
   const printer = await getPrinter(printerId);
   if (!SUPPORTED_TYPES.has(printer.type)) {
-    throw Object.assign(new Error('File printing requires a prusalink or prusalink_buddy printer'), { status: 400 });
+    throw Object.assign(new Error('File printing requires a prusalink printer'), { status: 400 });
   }
   return uploadBufferToPrinter(printer, buffer, filename, { printAfterUpload, uploadId });
 }

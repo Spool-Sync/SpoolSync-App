@@ -1,0 +1,1 @@
+ALTER TABLE "spool_holders" ADD COLUMN IF NOT EXISTS "lastRawAdc" INTEGER;

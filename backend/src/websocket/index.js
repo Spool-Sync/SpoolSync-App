@@ -2,6 +2,11 @@ import { Server } from 'socket.io';
 import logger from '../middleware/logger.js';
 import * as esp32DeviceService from '../services/esp32DeviceService.js';
 import { reconcileAllConnectServerHolders } from '../services/connectServerService.js';
+import { saveLog } from '../services/logService.js';
+import { subscribeToFrames } from '../services/cameraService.js';
+import { PrismaClient } from '@prisma/client';
+
+const prisma = new PrismaClient();
 
 let io = null;
 
@@ -24,14 +29,59 @@ export function initWebsocket(httpServer) {
       logger.info(`[ws:any] socket=${socket.id.slice(0, 6)} event=${event} payload=${JSON.stringify(args).slice(0, 300)}`);
     });
 
+    // Per-socket camera unsubscribe functions: printerId → unsubFn
+    const cameraUnsubs = new Map();
+
     socket.on('disconnect', () => {
       logger.info(`WebSocket client disconnected: ${socket.id}`);
+      for (const unsub of cameraUnsubs.values()) unsub();
+      cameraUnsubs.clear();
     });
 
-    // Forward browser console logs so we can debug mobile clients without DevTools
-    socket.on('client:log', ({ level, args }) => {
+    // ── Live camera feed ───────────────────────────────────────────────────
+    socket.on('camera:subscribe', async ({ printerId } = {}) => {
+      if (!printerId) return;
+      // Unsubscribe any existing subscription for this printer on this socket
+      cameraUnsubs.get(printerId)?.();
+
+      const printer = await prisma.printer.findUnique({
+        where: { printerId },
+        select: { cameraUrl: true },
+      });
+      if (!printer?.cameraUrl) return;
+
+      const unsub = subscribeToFrames(printerId, printer.cameraUrl, (frame) => {
+        if (!socket.connected) return;
+        socket.emit('camera:frame', {
+          printerId,
+          data: frame.toString('base64'),
+        });
+      });
+
+      cameraUnsubs.set(printerId, unsub);
+      logger.info(`[ws:camera] socket=${socket.id.slice(0, 6)} subscribed to printer=${printerId}`);
+    });
+
+    socket.on('camera:unsubscribe', ({ printerId } = {}) => {
+      if (!printerId) return;
+      cameraUnsubs.get(printerId)?.();
+      cameraUnsubs.delete(printerId);
+    });
+
+    // Forward client logs (web + mobile) — persist to DB and broadcast for live UI
+    socket.on('client:log', (payload) => {
+      // Support both old { level, args[] } and new { level, message, platform, meta }
+      const level = payload.level ?? 'info';
+      const message = payload.message ?? (Array.isArray(payload.args) ? payload.args.join(' ') : String(payload.args ?? ''));
+      const platform = payload.platform ?? 'web';
+      const meta = payload.meta ?? null;
+
       const fn = level === 'error' ? logger.error : level === 'warn' ? logger.warn : logger.info;
-      fn.call(logger, `[client:${socket.id.slice(0, 6)}] ${args.join(' ')}`);
+      fn.call(logger, `[client:${socket.id.slice(0, 6)}][${platform}] ${message}`);
+
+      saveLog({ level, message, platform, meta, socketId: socket.id })
+        .then((log) => io?.emit('log:new', log))
+        .catch((err) => logger.error(`[ws] log persist failed: ${err.message}`));
     });
 
     // ESP32 firmware reports over WebSocket instead of HTTP POST for lower latency.

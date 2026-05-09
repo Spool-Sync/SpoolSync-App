@@ -13,6 +13,8 @@ import esp32DeviceRoutes from "./esp32Devices.js";
 import fileRoutes from "./files.js";
 import apiTokenRoutes from "./apiTokens.js";
 import printerCallbackRoutes from "./printerCallbacks.js";
+import webauthnRoutes from "./webauthn.js";
+import logRoutes from "./logs.js";
 
 const router = Router();
 
@@ -30,5 +32,7 @@ router.use("/esp32-devices", esp32DeviceRoutes);
 router.use("/files", fileRoutes);
 router.use("/api-tokens", apiTokenRoutes);
 router.use("/printer-callbacks", printerCallbackRoutes);
+router.use("/webauthn", webauthnRoutes);
+router.use("/logs", logRoutes);
 
 export default router;

@@ -19,6 +19,7 @@ export async function listTypes() {
         return {
           id: config.id,
           name: config.name,
+          displayName: config.displayName ?? config.name,
           version: config.version,
           description: config.description,
           connectionFields: config.connection_fields || [],
