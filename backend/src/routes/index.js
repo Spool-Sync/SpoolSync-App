@@ -16,6 +16,7 @@ import printerCallbackRoutes from "./printerCallbacks.js";
 import webauthnRoutes from "./webauthn.js";
 import logRoutes from "./logs.js";
 import prusaConnectRoutes from "./prusaConnect.js";
+import slicerRoutes from "./slicer.js";
 
 const router = Router();
 
@@ -36,5 +37,6 @@ router.use("/printer-callbacks", printerCallbackRoutes);
 router.use("/webauthn", webauthnRoutes);
 router.use("/logs", logRoutes);
 router.use("/prusa-connect", prusaConnectRoutes);
+router.use("/slicer", slicerRoutes);
 
 export default router;
