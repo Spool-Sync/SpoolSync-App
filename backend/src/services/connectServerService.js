@@ -939,6 +939,19 @@ export async function queueMove(printerId, axis, distance) {
   return queueGcode(printerId, gcode);
 }
 
+// Absolute positioning move (manual-control XY pad / Z height slider). Requires
+// the printer to be homed. Coordinates are in mm; omit an axis to leave it as-is.
+export async function queueMoveTo(printerId, { x, y, z } = {}, feedrate) {
+  const parts = [];
+  if (Number.isFinite(x)) parts.push(`X${x}`);
+  if (Number.isFinite(y)) parts.push(`Y${y}`);
+  if (Number.isFinite(z)) parts.push(`Z${z}`);
+  if (!parts.length) return;
+  const zOnly = parts.length === 1 && parts[0].startsWith('Z');
+  const feed = Number.isFinite(feedrate) ? feedrate : (zOnly ? MOVE_FEEDRATE.Z : 6000);
+  return queueGcode(printerId, `G90\nG0 ${parts.join(' ')} F${feed}`);
+}
+
 // Home all axes (G28) or a specific subset, e.g. queueHome(id, 'Z') → "G28 Z".
 export async function queueHome(printerId, axes = null) {
   const suffix = axes ? ` ${String(axes).toUpperCase().replace(/[^XYZ]/g, '')}` : '';

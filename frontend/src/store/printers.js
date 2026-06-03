@@ -177,6 +177,11 @@ export const usePrinterStore = defineStore('printers', () => {
     return data;
   }
 
+  async function firmwareMoveTo(printerId, coords) {
+    const { data } = await apiClient.post(`/printers/${printerId}/move-to`, coords);
+    return data;
+  }
+
   async function firmwareHome(printerId, axes = null) {
     const { data } = await apiClient.post(`/printers/${printerId}/home`, { axes });
     return data;
@@ -297,5 +302,5 @@ export const usePrinterStore = defineStore('printers', () => {
     delete firmwareProgress.value[printerId];
   }
 
-  return { printers, loading, error, integrationTypes, printerFilesMap, firmwareProgress, fetchPrinters, fetchPrinter, createPrinter, updatePrinter, deletePrinter, syncStatus, setSpoolHolderCount, configureHolder, assignSpool, removeSpool, fetchPrintJobs, reloadFilaments, stageSpool, clearStagedSpool, beginReload, setLeds, stopLeds, listPrinterFiles, startPrinterFilePrint, deletePrinterFile, flashFirmwareFile, getFirmwareSettings, updateFirmwareSettings, getFirmwareAvailable, updateFirmware, firmwareFilamentLoad, firmwareFilamentUnload, firmwareFilamentChange, firmwareMove, firmwareHome, firmwareSelectTool, firmwarePark, updateTimelapseConfig, fetchTimelapseVideos, fetchAllTimelapses, deleteTimelapse, pauseJob, resumeJob, stopJob, getTuneState, applyTune, fetchIntegrationTypes, getIntegrationType, handleStatusUpdate, handleJobUpdate, handlePrinterCreated, handlePrinterUpdated, handlePrinterDeleted, handlePrinterFilesUpdated, handleFirmwareProgress, handleFirmwareFlashing, handleFirmwareError, clearFirmwareProgress };
+  return { printers, loading, error, integrationTypes, printerFilesMap, firmwareProgress, fetchPrinters, fetchPrinter, createPrinter, updatePrinter, deletePrinter, syncStatus, setSpoolHolderCount, configureHolder, assignSpool, removeSpool, fetchPrintJobs, reloadFilaments, stageSpool, clearStagedSpool, beginReload, setLeds, stopLeds, listPrinterFiles, startPrinterFilePrint, deletePrinterFile, flashFirmwareFile, getFirmwareSettings, updateFirmwareSettings, getFirmwareAvailable, updateFirmware, firmwareFilamentLoad, firmwareFilamentUnload, firmwareFilamentChange, firmwareMove, firmwareMoveTo, firmwareHome, firmwareSelectTool, firmwarePark, updateTimelapseConfig, fetchTimelapseVideos, fetchAllTimelapses, deleteTimelapse, pauseJob, resumeJob, stopJob, getTuneState, applyTune, fetchIntegrationTypes, getIntegrationType, handleStatusUpdate, handleJobUpdate, handlePrinterCreated, handlePrinterUpdated, handlePrinterDeleted, handlePrinterFilesUpdated, handleFirmwareProgress, handleFirmwareFlashing, handleFirmwareError, clearFirmwareProgress };
 });

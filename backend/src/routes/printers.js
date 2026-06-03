@@ -70,6 +70,7 @@ router.post('/:printerId/filament/dialog-response', requirePermission('printers:
 // Manual motion control (jog / home / toolchange) — connect_server printers,
 // rejected (409) while printing
 router.post('/:printerId/move', requirePermission('printers:edit'), printerController.firmwareMove);
+router.post('/:printerId/move-to', requirePermission('printers:edit'), printerController.firmwareMoveTo);
 router.post('/:printerId/home', requirePermission('printers:edit'), printerController.firmwareHome);
 router.post('/:printerId/tool', requirePermission('printers:edit'), printerController.firmwareTool);
 

@@ -16,6 +16,7 @@ import {
   queueGcode,
   queueCommand,
   queueMove,
+  queueMoveTo,
   queueHome,
   queueSelectTool,
   queueParkTool,
@@ -293,6 +294,23 @@ export async function firmwareMove(req, res, next) {
     if (!Number.isFinite(distance) || distance === 0)
       return res.status(400).json({ message: 'distance must be a non-zero number' });
     await queueMove(printer.printerId, axis, distance);
+    res.status(202).json({ queued: true, message: 'Move queued, executes within 30s' });
+  } catch (err) { next(err); }
+}
+
+// Absolute move (manual-control XY pad / Z slider). Body: { x?, y?, z?, feedrate? }.
+export async function firmwareMoveTo(req, res, next) {
+  try {
+    const printer = await requireIdleConnectPrinter(req, res);
+    if (!printer) return;
+    const num = (v) => (v === undefined || v === null || v === '' ? undefined : Number(v));
+    const coords = { x: num(req.body.x), y: num(req.body.y), z: num(req.body.z) };
+    const provided = ['x', 'y', 'z'].filter((k) => coords[k] !== undefined);
+    if (!provided.length)
+      return res.status(400).json({ message: 'provide at least one of x, y, z' });
+    if (provided.some((k) => !Number.isFinite(coords[k]) || coords[k] < 0))
+      return res.status(400).json({ message: 'coordinates must be non-negative numbers' });
+    await queueMoveTo(printer.printerId, coords, num(req.body.feedrate));
     res.status(202).json({ queued: true, message: 'Move queued, executes within 30s' });
   } catch (err) { next(err); }
 }

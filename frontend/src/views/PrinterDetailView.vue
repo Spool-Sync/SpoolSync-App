@@ -358,24 +358,48 @@
                   Manual Control
                 </div>
 
-                <!-- Axis jog: one row per axis, distance buttons left (−) to right (+) -->
-                <div class="d-flex flex-column ga-1 mb-2">
-                  <div
-                    v-for="axis in ['X', 'Y', 'Z']"
-                    :key="axis"
-                    class="d-flex align-center ga-1"
-                  >
-                    <div class="text-body-2 font-weight-medium" style="width: 16px">{{ axis }}</div>
-                    <v-btn
-                      v-for="step in [-50, -10, -1, 1, 10, 50]"
-                      :key="step"
-                      size="x-small"
-                      variant="outlined"
-                      :loading="manualLoading === `move-${axis}-${step}`"
-                      :disabled="!!manualLoading"
-                      @click="manualMove(axis, step)"
-                    >{{ step > 0 ? '+' : '' }}{{ step }}</v-btn>
+                <!-- Click-to-move XY bed pad + vertical Z height slider -->
+                <div class="d-flex ga-3 mb-2">
+                  <div class="flex-grow-1">
+                    <div
+                      class="ss-xy-pad"
+                      :class="{ 'ss-xy-pad--busy': !!manualLoading }"
+                      :style="{ aspectRatio: `${bedSize.x} / ${bedSize.y}` }"
+                      @click="manualLoading ? null : onPadClick($event)"
+                    >
+                      <span
+                        v-if="padTarget"
+                        class="ss-xy-pad__dot"
+                        :style="{ left: padTarget.left + '%', top: padTarget.top + '%' }"
+                      />
+                      <span class="ss-xy-pad__hint">click to move&nbsp;XY</span>
+                    </div>
+                    <div class="d-flex justify-space-between text-caption text-medium-emphasis mt-1">
+                      <span>X0,Y0</span>
+                      <span v-if="padTarget">→ X{{ padTarget.x }} Y{{ padTarget.y }}</span>
+                      <span>{{ bedSize.x }}×{{ bedSize.y }}</span>
+                    </div>
                   </div>
+                  <div class="d-flex flex-column align-center" style="width: 52px">
+                    <div class="text-caption font-weight-medium">Z</div>
+                    <v-slider
+                      v-model="zHeight"
+                      direction="vertical"
+                      :min="0"
+                      :max="bedSize.z"
+                      :step="1"
+                      :disabled="!!manualLoading"
+                      hide-details
+                      density="compact"
+                      color="primary"
+                      class="flex-grow-1 my-1"
+                      @end="onZSlider"
+                    />
+                    <div class="text-caption">{{ Math.round(zHeight) }}</div>
+                  </div>
+                </div>
+                <div class="text-caption text-medium-emphasis mb-1">
+                  Absolute moves — Home first if the axes aren't homed.
                 </div>
 
                 <!-- Home + (optional) extrude/retract -->
@@ -2117,6 +2141,41 @@ function manualMove(axis, distance) {
     printerStore.firmwareMove(printer.value.printerId, { axis, distance }),
   );
 }
+
+// Bed dimensions (mm) for the XY pad / Z slider, by printer model. Order matters:
+// match the most specific token first. Falls back to a generic 250×210×220 bed.
+const BED_SIZES = [
+  { m: 'XL', x: 360, y: 360, z: 360 },
+  { m: 'COREONE', x: 250, y: 220, z: 270 },
+  { m: 'MINI', x: 180, y: 180, z: 180 },
+  { m: 'MK3', x: 250, y: 210, z: 210 },
+  { m: 'IX', x: 250, y: 210, z: 220 },
+  { m: 'MK4', x: 250, y: 210, z: 220 },
+];
+const bedSize = computed(() => {
+  const model = (printer.value?.connectionDetails?.printerModel || '').toUpperCase();
+  return BED_SIZES.find((b) => model.includes(b.m)) ?? { x: 250, y: 210, z: 220 };
+});
+const zHeight = ref(0);
+const padTarget = ref(null); // { x, y, left%, top% } of the last clicked point
+
+function manualMoveTo(coords) {
+  return runManual('moveto', () =>
+    printerStore.firmwareMoveTo(printer.value.printerId, coords),
+  );
+}
+function onPadClick(evt) {
+  const rect = evt.currentTarget.getBoundingClientRect();
+  const fx = Math.min(1, Math.max(0, (evt.clientX - rect.left) / rect.width));
+  const fy = Math.min(1, Math.max(0, (evt.clientY - rect.top) / rect.height));
+  const x = Math.round(fx * bedSize.value.x);
+  const y = Math.round((1 - fy) * bedSize.value.y); // screen top = bed max Y (front at bottom)
+  padTarget.value = { x, y, left: fx * 100, top: fy * 100 };
+  return manualMoveTo({ x, y });
+}
+function onZSlider(val) {
+  return manualMoveTo({ z: Math.round(val) });
+}
 function manualHome() {
   return runManual('home', () =>
     printerStore.firmwareHome(printer.value.printerId),
@@ -3145,6 +3204,44 @@ function formatJobDate(iso) {
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  pointer-events: none;
+}
+
+/* Manual-control XY bed pad */
+.ss-xy-pad {
+  position: relative;
+  width: 100%;
+  max-width: 220px;
+  border: 1px solid rgba(var(--v-border-color), 0.5);
+  border-radius: 6px;
+  background:
+    linear-gradient(rgba(var(--v-border-color), 0.18) 1px, transparent 1px) 0 0 / 100% 25%,
+    linear-gradient(90deg, rgba(var(--v-border-color), 0.18) 1px, transparent 1px) 0 0 / 25% 100%,
+    rgba(var(--v-theme-surface-light, 128 128 128), 0.04);
+  cursor: crosshair;
+  overflow: hidden;
+}
+.ss-xy-pad--busy {
+  cursor: progress;
+  opacity: 0.6;
+}
+.ss-xy-pad__hint {
+  position: absolute;
+  bottom: 4px;
+  right: 6px;
+  font-size: 0.65rem;
+  opacity: 0.5;
+  pointer-events: none;
+  user-select: none;
+}
+.ss-xy-pad__dot {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: 50%;
+  background: rgb(var(--v-theme-primary));
+  box-shadow: 0 0 0 2px rgba(var(--v-theme-primary), 0.3);
   pointer-events: none;
 }
 </style>
