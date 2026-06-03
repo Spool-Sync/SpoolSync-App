@@ -57,6 +57,10 @@ router.post('/:printerId/printer-files/print', requirePermission('printers:edit'
 router.post('/:printerId/printer-files/flash', requirePermission('printers:edit'), printerController.flashFirmwareFile);
 router.delete('/:printerId/printer-files', requirePermission('printers:edit'), printerController.deletePrinterFile);
 
+// Over-the-air firmware updates (CDN manifest → push over the websocket → flash)
+router.get('/:printerId/firmware/available', requirePermission('printers:view'), printerController.getFirmwareAvailable);
+router.post('/:printerId/firmware/update', requirePermission('printers:edit'), printerController.updateFirmware);
+
 // Filament commands (queued for connect_server printers)
 router.post('/:printerId/filament/load', requirePermission('printers:edit'), printerController.firmwareFilamentLoad);
 router.post('/:printerId/filament/unload', requirePermission('printers:edit'), printerController.firmwareFilamentUnload);

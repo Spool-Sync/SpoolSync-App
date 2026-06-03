@@ -1,7 +1,15 @@
 import { PrismaClient } from '@prisma/client';
 import { getIO } from '../websocket/index.js';
+import { notifyCatalogChanged } from './connectServerService.js';
 
 const prisma = new PrismaClient();
+
+// Fire-and-forget nudge to connected printers that the catalog structure changed
+// so they refresh their on-USB cache. The firmware's version check gates any
+// actual re-download, so over-calling is harmless.
+function pingCatalog() {
+  notifyCatalogChanged().catch(() => {});
+}
 
 const spoolInclude = {
   filamentType: true,
@@ -75,6 +83,8 @@ export async function create(data) {
   await prisma.weightHistory.create({
     data: { spoolId: spool.spoolId, weight_g: spool.currentWeight_g, source: 'manual' },
   });
+
+  pingCatalog(); // new spool → catalog grew
 
   if (storageLocationId) {
     await prisma.storageLocationSpool.create({
@@ -284,6 +294,7 @@ export async function update(spoolId, data) {
   // Emit once after all DB changes so WS carries the complete, up-to-date record
   const final = await getById(spoolId);
   getIO()?.emit('spool:update', final);
+  pingCatalog(); // type/color/brand may have changed
   return final;
 }
 
@@ -296,6 +307,7 @@ export async function remove(spoolId) {
     prisma.spool.delete({ where: { spoolId } }),
   ]);
   getIO()?.emit('spool:deleted', { spoolId });
+  pingCatalog(); // spool removed → catalog shrank
 }
 
 export async function associateLocation(spoolId, { storageLocationId, spoolHolderId, type }) {

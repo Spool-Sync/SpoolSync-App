@@ -6,6 +6,8 @@ import { uploadDirectToPrinter } from '../services/printerPrintService.js';
 import * as printerControlService from '../services/printerControlService.js';
 import { streamCamera, snapshotCamera } from '../services/cameraService.js';
 import * as timelapseService from '../services/timelapseService.js';
+import * as recordingService from '../services/recordingService.js';
+import * as firmwareService from '../services/firmwareService.js';
 import {
   queueFilamentLoad,
   queueFilamentUnload,
@@ -208,7 +210,8 @@ export async function firmwareFilamentLoad(req, res, next) {
     const printer = await printerService.getById(req.params.printerId);
     if (printer.connectMode !== 'connect_server')
       return res.status(400).json({ message: 'Requires connect_server firmware' });
-    await queueFilamentLoad(printer.printerId, req.body.tool ?? 0);
+    const material = req.body.material ? String(req.body.material) : null;
+    await queueFilamentLoad(printer.printerId, req.body.tool ?? 0, material ? { material } : null);
     res.status(202).json({ queued: true, message: 'Filament load queued, executes within 30s' });
   } catch (err) { next(err); }
 }
@@ -336,6 +339,26 @@ export async function flashFirmwareFile(req, res, next) {
   } catch (err) { next(err); }
 }
 
+// List the firmware versions available (from the CDN manifest) for this
+// printer's model, newest first.
+export async function getFirmwareAvailable(req, res, next) {
+  try {
+    res.json(await firmwareService.getAvailableForPrinter(req.params.printerId));
+  } catch (err) { next(err); }
+}
+
+// Start an over-the-air firmware update: push the chosen .bbf to the printer
+// over its websocket, then flash. Refuses (409) if the printer is busy or
+// disconnected. Progress is reported via Socket.IO (printer:firmware_*).
+export async function updateFirmware(req, res, next) {
+  try {
+    const { version } = req.body ?? {};
+    if (!version) return res.status(400).json({ message: 'version is required' });
+    const result = await firmwareService.startFirmwareUpdate(req.params.printerId, version);
+    res.status(202).json(result);
+  } catch (err) { next(err); }
+}
+
 export async function setLeds(req, res, next) {
   try {
     const { effect = 'solid', color = { r: 255, g: 255, b: 255 }, zone = 'all' } = req.body;
@@ -355,19 +378,37 @@ export async function stopLeds(req, res, next) {
   }
 }
 
+const RECORDING_MODES = new Set(['DISABLED', 'TIMELAPSE', 'PRINT']);
+
 export async function updateTimelapseConfig(req, res, next) {
   try {
     const { printerId } = req.params;
-    const { enabled } = req.body;
+    const { mode, enabled } = req.body;
 
     const existing = await prisma.printer.findUniqueOrThrow({ where: { printerId } });
     const existingCfg = existing.timelapseConfig ?? {};
 
-    const newCfg = { ...existingCfg, enabled: !!enabled };
+    // Prefer the new `mode` field; fall back to the legacy boolean `enabled`.
+    let newMode;
+    if (mode !== undefined) {
+      if (!RECORDING_MODES.has(mode)) {
+        return res.status(400).json({ error: `Invalid recording mode: ${mode}` });
+      }
+      newMode = mode;
+    } else {
+      const prev = existingCfg.mode && existingCfg.mode !== 'DISABLED' ? existingCfg.mode : 'TIMELAPSE';
+      newMode = enabled ? prev : 'DISABLED';
+    }
+
+    const newCfg = { ...existingCfg, mode: newMode, enabled: newMode !== 'DISABLED' };
     const updated = await prisma.printer.update({
       where: { printerId },
       data: { timelapseConfig: newCfg },
     });
+
+    // Apply the change to any in-progress print immediately.
+    recordingService.reconcile(printerId)
+      .catch((e) => logger.warn(`[recording] reconcile failed for ${printerId}: ${e.message}`));
 
     res.json(updated);
   } catch (err) { next(err); }

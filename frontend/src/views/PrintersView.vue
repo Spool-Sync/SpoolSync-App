@@ -79,11 +79,15 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, onActivated } from 'vue';
 import PrinterTable from '@/components/tables/PrinterTable.vue';
 import PrinterCard from '@/components/PrinterCard.vue';
 import PrinterForm from '@/components/forms/PrinterForm.vue';
 import { usePrinterStore } from '@/store/printers';
+
+// Named so <keep-alive include="…"> in AppLayout can cache this view, which
+// preserves each card's MJPEG <img> connection across navigation (no blank feed).
+defineOptions({ name: 'PrintersView' });
 
 const printerStore = usePrinterStore();
 
@@ -101,6 +105,11 @@ const sortedPrinters = computed(() =>
 );
 
 onMounted(() => printerStore.fetchPrinters());
+
+// On return from a cached state, do a light refresh. The store is keyed by
+// printerId and cards are :key'd the same, so this reuses existing <img>
+// elements rather than recreating them — the streams keep running.
+onActivated(() => printerStore.fetchPrinters());
 
 function openEdit(printer) {
   editingPrinter.value = printer;

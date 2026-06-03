@@ -14,6 +14,9 @@ export function initWebsocket(httpServer) {
   io = new Server(httpServer, {
     cors: false,
     allowEIO3: true,
+    // Don't let engine.io destroy non-socket.io upgrades — the printer Connect
+    // transport (raw ws on /p/ws, see connectWs.js) shares this HTTP server.
+    destroyUpgrade: false,
   });
 
   io.on('connection', (socket) => {

@@ -5,6 +5,7 @@ import { setSpoolHolderCount } from './printerService.js';
 import { cacheGet, cacheSet } from '../utils/cache.js';
 import { parseToolsFromDisplayName } from './printerFileService.js';
 import { saveLog } from './logService.js';
+import logger from '../middleware/logger.js';
 
 const prisma = new PrismaClient();
 
@@ -16,23 +17,42 @@ const REGISTRATION_CODE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const holderSyncCache = new Map(); // printerId → timestamp
 const HOLDER_SYNC_INTERVAL_MS = 10 * 60 * 1000;
 
-// Per-printer queues for async file enrichment (drained one item per telemetry cycle)
-const sizeQueue = new Map();      // printerId → [filename, ...]
-const thumbnailQueue = new Map(); // printerId → [filename, ...]
+// True if the printer's PRINTER holders don't match `desiredCount`, OR if there
+// are duplicate slotIndexes (which a plain count check would miss — e.g. a race
+// that created "Slot 1, Slot 1, Slot 2, Slot 2, Slot 2": count==5 but only 2
+// distinct slots). setSpoolHolderCount() dedupes, so this just decides when to call it.
+async function holdersNeedSync(printerId, desiredCount) {
+  const holders = await prisma.spoolHolder.findMany({
+    where: { attachedPrinterId: printerId, assignmentType: 'PRINTER' },
+    select: { slotIndex: true },
+  });
+  if (holders.length !== desiredCount) return true;
+  const distinct = new Set(holders.map((h) => h.slotIndex));
+  return distinct.size !== holders.length;
+}
+
+// Per-printer queue of file paths awaiting enrichment, drained one per telemetry
+// cycle. A single per-file SEND_FILE_INFO returns BOTH the file size and the
+// embedded base64 PNG thumbnail ("preview"), so one command enriches each file.
+// (The firmware does NOT implement FETCH_THUMBNAIL / STAT_FILE — those just got
+// REJECTED; the directory listing carries no per-file size/preview.)
+const enrichQueue = new Map(); // printerId → [ '/usb/<name>', ... ]
+
+function enqueueEnrichment(printerId, paths) {
+  if (!paths.length) return;
+  const q = enrichQueue.get(printerId) ?? [];
+  for (const p of paths) {
+    if (!q.includes(p)) q.push(p);
+  }
+  enrichQueue.set(printerId, q);
+}
 
 function getNextEnrichmentCommand(printerId) {
-  // Thumbnails first — visually important and users see them immediately
-  const tq = thumbnailQueue.get(printerId);
-  if (tq?.length) {
-    const filename = tq.shift();
-    if (tq.length === 0) thumbnailQueue.delete(printerId);
-    return { command: 'FETCH_THUMBNAIL', kwargs: { path: filename } };
-  }
-  const sq = sizeQueue.get(printerId);
-  if (sq?.length) {
-    const filename = sq.shift();
-    if (sq.length === 0) sizeQueue.delete(printerId);
-    return { command: 'STAT_FILE', kwargs: { path: filename } };
+  const q = enrichQueue.get(printerId);
+  if (q?.length) {
+    const path = q.shift();
+    if (q.length === 0) enrichQueue.delete(printerId);
+    return { command: 'SEND_FILE_INFO', kwargs: { path } };
   }
   return null;
 }
@@ -54,6 +74,141 @@ function normalizeFirmwareFiles(children) {
         tools: parseToolsFromDisplayName(displayName),
       };
     });
+}
+
+// Parse the telemetry `slot` object ({"1":{present,color,material,...}, "2":{...},
+// "active":N, "state":N, "command":"x"}) into a 0-indexed map the UI can join to
+// holders by slotIndex. Non-numeric keys (active/state/command) are skipped.
+function parseSlotFilament(slot) {
+  if (!slot || typeof slot !== 'object') return null;
+  const out = {};
+  for (const [key, v] of Object.entries(slot)) {
+    const n = parseInt(key, 10); // firmware emits 1-based slot numbers
+    if (Number.isNaN(n) || !v || typeof v !== 'object') continue;
+    out[n - 1] = {
+      present: !!v.present,
+      color: v.color ?? null, // "#RRGGBB" or absent when unknown
+      material: v.material || null,
+    };
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+// ── Catalog-over-WebSocket (Type → Brand → Color), paginated ─────────────────
+// The printer can't open a 3rd concurrent TLS connection reliably, so the on-
+// printer catalog wizard requests pages via a telemetry field `catalog_req` and
+// we answer with a CATALOG_RESP command. A single command is ~512B, so lists are
+// paged. Levels: 'type' (all materials), 'brand' (brands for a type), 'color'
+// (spools for type+brand).
+// 'dump' pages are small: each item also carries type+brand+id, and a command
+// frame is ~512B on the firmware side, so keep dump pages tiny.
+const CATALOG_PAGE = { type: 20, brand: 20, color: 6, dump: 3 };
+
+// A cheap, weight-insensitive catalog "version". It must change when the catalog
+// STRUCTURE changes (spool added/removed, type/brand/color edited) but NOT when
+// a spool's live weight changes (the scale bumps spool.updatedAt constantly —
+// that would trigger endless re-downloads). So: active-spool count + the newest
+// filamentType.updatedAt.
+export async function computeCatalogVersion() {
+  try {
+    const [spoolAgg, ftAgg] = await Promise.all([
+      prisma.spool.aggregate({ _count: { _all: true }, where: { status: 'ACTIVE' } }),
+      prisma.filamentType.aggregate({ _max: { updatedAt: true } }),
+    ]);
+    const count = spoolAgg._count?._all ?? 0;
+    const ftMs = ftAgg._max?.updatedAt ? new Date(ftAgg._max.updatedAt).getTime() : 0;
+    return `${count}-${ftMs}`;
+  } catch (e) {
+    logger.warn(`[catalog] version compute failed: ${e.message}`);
+    return '0-0';
+  }
+}
+
+// Spools per dump page (kept tiny: a command frame is ~512B on the firmware).
+export const CATALOG_DUMP_PAGE_SIZE = CATALOG_PAGE.dump;
+
+// The whole catalog as a flat, firmware-ready list: every ACTIVE spool with its
+// type/brand/color/weight/id, plus the current version. Sorted so the firmware
+// cache groups cleanly (type→brand→color, heaviest spool first within a color).
+// Queried once; the caller pages it (single-page pull) or streams it (WS push).
+export async function buildFullCatalogDump() {
+  const [spools, version] = await Promise.all([
+    prisma.spool.findMany({
+      where: { status: 'ACTIVE' },
+      select: {
+        spoolId: true, currentWeight_g: true,
+        filamentType: { select: { material: true, brand: true, colorHex: true, color: true } },
+      },
+      orderBy: [
+        { filamentType: { material: 'asc' } },
+        { filamentType: { brand: 'asc' } },
+        { filamentType: { colorHex: 'asc' } },
+        { currentWeight_g: 'desc' },
+      ],
+    }),
+    computeCatalogVersion(),
+  ]);
+  const items = spools
+    .filter((s) => s.filamentType?.material && s.filamentType?.brand)
+    .map((s) => ({
+      t: s.filamentType.material,
+      b: s.filamentType.brand,
+      c: s.filamentType.colorHex ?? null,
+      cn: s.filamentType.color ?? null,
+      w: Math.round(s.currentWeight_g ?? 0),
+      i: s.spoolId,
+    }));
+  return { version, items };
+}
+
+async function buildCatalogResponse(req) {
+  const level = req.level;
+  const page = Math.max(0, parseInt(req.page ?? 0, 10) || 0);
+  let items = [];
+
+  if (level === 'dump') {
+    const { version, items } = await buildFullCatalogDump();
+    const size = CATALOG_PAGE.dump;
+    const start = page * size;
+    const slice = items.slice(start, start + size);
+    const more = start + size < items.length;
+    return { command: 'CATALOG_RESP', kwargs: { level: 'dump', page, more, version, items: slice } };
+  }
+
+  if (level === 'type') {
+    const rows = await prisma.filamentType.findMany({
+      where: { spools: { some: { status: 'ACTIVE' } } },
+      select: { material: true }, distinct: ['material'], orderBy: { material: 'asc' },
+    });
+    items = rows.map((r) => r.material).filter(Boolean);
+  } else if (level === 'brand') {
+    const rows = await prisma.filamentType.findMany({
+      where: { material: String(req.type ?? ''), spools: { some: { status: 'ACTIVE' } } },
+      select: { brand: true }, distinct: ['brand'], orderBy: { brand: 'asc' },
+    });
+    items = rows.map((r) => r.brand).filter(Boolean);
+  } else if (level === 'color') {
+    const spools = await prisma.spool.findMany({
+      where: { status: 'ACTIVE', filamentType: { material: String(req.type ?? ''), brand: String(req.brand ?? '') } },
+      select: { spoolId: true, currentWeight_g: true, filamentType: { select: { name: true, colorHex: true, color: true } } },
+      orderBy: [{ filamentType: { colorHex: 'asc' } }, { currentWeight_g: 'desc' }],
+    });
+    items = spools.map((s) => ({
+      id: s.spoolId,
+      n: s.filamentType.name,
+      c: s.filamentType.colorHex ?? null,
+      cn: s.filamentType.color ?? null,
+      w: Math.round(s.currentWeight_g ?? 0),
+    }));
+  } else {
+    return null;
+  }
+
+  const size = CATALOG_PAGE[level] ?? 10;
+  const start = page * size;
+  const slice = items.slice(start, start + size);
+  const more = start + size < items.length;
+  return { command: 'CATALOG_RESP', kwargs: { level, page, more, items: slice } };
 }
 
 // Map Connect protocol state strings to SpoolSync PrinterStatus enum
@@ -101,10 +256,22 @@ export function resolveRegistrationCode(code) {
   return entry.fingerprint;
 }
 
-// Find a printer by fingerprint hash
+// Find a printer by fingerprint.
+//
+// Standard Prusa firmware sends the FULL fingerprint in the /p/register body
+// but only the first 16 chars in the telemetry/events auth header (the upstream
+// FINGERPRINT_HDR_SIZE). So registration stores the full value while telemetry
+// authenticates with a 16-char prefix. We match exact first, then by prefix, so
+// the SAME standard firmware works with both SpoolSync and real Prusa Connect
+// (no firmware deviation needed).
 export async function findPrinterByFingerprint(fingerprint) {
   if (!fingerprint) return null;
-  return prisma.printer.findUnique({ where: { connectFingerprint: fingerprint } });
+  const exact = await prisma.printer.findUnique({ where: { connectFingerprint: fingerprint } });
+  if (exact) return exact;
+  // Header is a prefix of the stored full fingerprint (or vice-versa for older
+  // records). Guard against trivially short values to avoid broad matches.
+  if (fingerprint.length < 8) return null;
+  return prisma.printer.findFirst({ where: { connectFingerprint: { startsWith: fingerprint } } });
 }
 
 // Authenticate a Connect telemetry request.
@@ -147,6 +314,9 @@ export async function processTelemetry(printer, body) {
     material: body.material ?? null,
     activeSlot: body.active_slot ?? 0,
     slotCount: body.slot_count ?? 1,
+    // Per-slot filament the PRINTER reports (present/color/material), keyed by
+    // 0-based slotIndex. Used to show the loaded-but-unlinked state in the UI.
+    slotFilament: parseSlotFilament(body.slot) ?? printer.currentJobDetails?.slotFilament ?? null,
     // Per-tool temperatures [{slot, temp, material}, ...] — only sent by connect_server firmware
     toolTemps: Array.isArray(body.tools) ? body.tools : (printer.currentJobDetails?.toolTemps ?? null),
     // Whether a filament load/unload FSM is currently active on the printer
@@ -165,10 +335,7 @@ export async function processTelemetry(printer, body) {
     const lastSync = holderSyncCache.get(printer.printerId) ?? 0;
     if (Date.now() - lastSync >= HOLDER_SYNC_INTERVAL_MS) {
       holderSyncCache.set(printer.printerId, Date.now());
-      const currentHolderCount = await prisma.spoolHolder.count({
-        where: { attachedPrinterId: printer.printerId, assignmentType: 'PRINTER' },
-      });
-      if (slotCount !== currentHolderCount) {
+      if (await holdersNeedSync(printer.printerId, slotCount)) {
         await setSpoolHolderCount(printer.printerId, slotCount);
       }
     }
@@ -250,8 +417,17 @@ export async function processTelemetry(printer, body) {
     await _syncSlotSpools(printer.printerId, body.slot_spools);
   }
 
-  // User-triggered commands (pause/resume/etc.) take priority;
-  // otherwise drain one item from the async enrichment queues.
+  // Catalog wizard pages take priority (interactive), then user-triggered
+  // commands, then async enrichment.
+  if (body.catalog_req && body.catalog_req.level) {
+    const resp = await buildCatalogResponse(body.catalog_req).catch((e) => {
+      logger.warn(`[catalog] response build failed: ${e.message}`);
+      return null;
+    });
+    if (resp) {
+      return resp;
+    }
+  }
   return pendingCommand ?? getNextEnrichmentCommand(printer.printerId);
 }
 
@@ -311,24 +487,63 @@ export async function processEvent(printer, body) {
   }
 
   if (eventType === 'FILE_INFO') {
-    // Normalize raw firmware file entries into the frontend's expected shape
-    const children = normalizeFirmwareFiles(body.data?.children ?? []);
-    const existingDetails = printer.currentJobDetails ?? {};
-    await Promise.all([
-      prisma.printer.update({
-        where: { printerId: printer.printerId },
-        data: { currentJobDetails: { ...existingDetails, files: children } },
-      }),
-      cacheSet(`printer:files:${printer.printerId}`, children),
-    ]);
-    getIO()?.emit('printer:files_updated', {
-      printerId: printer.printerId,
-      files: children,
-    });
-    // Queue async enrichment — sizes first, then thumbnails, one per telemetry cycle
-    const filenames = children.map((f) => f.name);
-    sizeQueue.set(printer.printerId, [...filenames]);
-    thumbnailQueue.set(printer.printerId, [...filenames]);
+    const data = body.data ?? {};
+
+    // A directory listing carries `children`; a single-file FILE_INFO (our
+    // per-file enrichment response) does not — it carries `preview` and `size`.
+    if (Array.isArray(data.children)) {
+      const children = normalizeFirmwareFiles(data.children);
+      // Preserve size/hasThumbnail learned from prior per-file enrichment so a
+      // periodic directory re-list doesn't wipe them.
+      const prev = (await cacheGet(`printer:files:${printer.printerId}`)) ?? [];
+      const prevByName = new Map(prev.map((f) => [f.name, f]));
+      const merged = children.map((f) => {
+        const old = prevByName.get(f.name);
+        return old
+          ? { ...f, size: f.size ?? old.size, hasThumbnail: f.hasThumbnail || !!old.hasThumbnail }
+          : f;
+      });
+      const existingDetails = printer.currentJobDetails ?? {};
+      await Promise.all([
+        prisma.printer.update({
+          where: { printerId: printer.printerId },
+          data: { currentJobDetails: { ...existingDetails, files: merged } },
+        }),
+        cacheSet(`printer:files:${printer.printerId}`, merged),
+      ]);
+      getIO()?.emit('printer:files_updated', { printerId: printer.printerId, files: merged });
+
+      // Queue files that still lack a cached thumbnail for per-file enrichment
+      // (one SEND_FILE_INFO each, drained one per telemetry cycle).
+      const toEnrich = [];
+      for (const f of merged) {
+        if (f.hasThumbnail) continue;
+        const has = await cacheGet(`printer:thumbnail:${printer.printerId}:${f.name}`);
+        if (!has) toEnrich.push(`/usb/${f.name}`);
+      }
+      enqueueEnrichment(printer.printerId, toEnrich);
+      return;
+    }
+
+    // Single-file FILE_INFO = enrichment response. Cache the thumbnail + size and
+    // merge into the cached file list. Key by the short name from the echoed path
+    // (matches the `name`/`path` the frontend uses for the thumbnail proxy).
+    const name = data.path ? data.path.split('/').pop() : (data.display_name ?? null);
+    if (!name) return;
+    const updates = {};
+    if (data.preview) {
+      await cacheSet(`printer:thumbnail:${printer.printerId}:${name}`, data.preview, 3600);
+      updates.hasThumbnail = true;
+    }
+    if (data.size != null) updates.size = data.size;
+    if (Object.keys(updates).length > 0) {
+      const cached = await cacheGet(`printer:files:${printer.printerId}`);
+      if (cached) {
+        const updated = cached.map((f) => (f.name === name ? { ...f, ...updates } : f));
+        await cacheSet(`printer:files:${printer.printerId}`, updated);
+        getIO()?.emit('printer:files_updated', { printerId: printer.printerId, files: updated });
+      }
+    }
     return;
   }
 
@@ -381,11 +596,30 @@ export async function processEvent(printer, body) {
     });
 
     // Auto-configure spool holders to match the reported tool/slot count
-    const currentHolderCount = await prisma.spoolHolder.count({
-      where: { attachedPrinterId: printer.printerId, assignmentType: 'PRINTER' },
-    });
-    if (extruderCount !== currentHolderCount) {
+    // (also collapses any duplicate slotIndexes from earlier races).
+    if (await holdersNeedSync(printer.printerId, extruderCount)) {
       await setSpoolHolderCount(printer.printerId, extruderCount);
+    }
+
+    // Re-sync per-slot filament to the printer: the firmware tracks this in RAM
+    // and loses it on reboot, and INFO arrives on (re)connect. Push each assigned
+    // slot's spool; clear the rest. Non-fatal.
+    try {
+      const holders = await prisma.spoolHolder.findMany({
+        where: { attachedPrinterId: printer.printerId, assignmentType: 'PRINTER' },
+        include: { associatedSpool: { include: { filamentType: true } } },
+      });
+      for (const h of holders) {
+        const slot = h.slotIndex ?? -1;
+        if (slot < 0) continue;
+        if (h.associatedSpool?.filamentType) {
+          await queueFilamentPush(printer.printerId, slot, h.associatedSpool.filamentType, h.associatedSpool.spoolId);
+        } else {
+          await queueFilamentPush(printer.printerId, slot, null);
+        }
+      }
+    } catch (e) {
+      logger.warn(`[connect] per-slot filament re-sync failed: ${e.message}`);
     }
 
     getIO()?.emit('printer:info_updated', {
@@ -445,8 +679,63 @@ export async function processEvent(printer, body) {
   }
 }
 
-// Queue a JSON command to be returned on next telemetry poll
+// ─── Command delivery (shared by HTTP-polling and WebSocket transports) ───────
+// Monotonic uint32 command id for the Command-Id header / WS frame. The firmware
+// only acts on a command when it has an id, and dedups by id. Seeded from epoch
+// seconds so it keeps climbing across restarts.
+let commandIdSeq = Math.floor(Date.now() / 1000);
+export function nextCommandId() {
+  commandIdSeq = (commandIdSeq + 1) % 0xffffffff;
+  return commandIdSeq;
+}
+
+// The WebSocket layer registers a sender here so queued commands can be pushed
+// to a connected printer instantly instead of waiting for the next HTTP poll.
+let wsCommandSender = null;
+export function registerWsCommandSender(fn) {
+  wsCommandSender = fn;
+}
+
+// The WS layer also registers a broadcaster so we can push a command to ALL
+// connected printers at once (used for catalog-change notifications).
+let wsBroadcaster = null;
+export function registerWsBroadcaster(fn) {
+  wsBroadcaster = fn;
+}
+
+// Build the CATALOG_CHANGED push (current catalog version). The firmware compares
+// it against its on-USB cache and re-downloads in the background if it differs /
+// is stale. Sent to a printer right after it connects so it can catch up on any
+// changes made while it was offline.
+export async function catalogChangedCommand() {
+  return { command: 'CATALOG_CHANGED', kwargs: { version: await computeCatalogVersion() } };
+}
+
+// Proactively tell every connected printer the catalog changed. Cheap nudge —
+// the firmware's version check decides whether an actual re-download happens, so
+// it is safe to over-call this.
+export async function notifyCatalogChanged() {
+  if (!wsBroadcaster) {
+    return;
+  }
+  try {
+    wsBroadcaster(await catalogChangedCommand());
+  } catch (e) {
+    logger.warn(`[catalog] change broadcast failed: ${e.message}`);
+  }
+}
+
+export async function getConnectPrinter(printerId) {
+  return prisma.printer.findUnique({ where: { printerId } });
+}
+
+// Queue a command for a connect_server printer. If the printer has a live
+// WebSocket, push it instantly; otherwise store it for the next HTTP telemetry
+// poll (the legacy transport / fallback).
 export async function queueCommand(printerId, command) {
+  if (wsCommandSender && wsCommandSender(printerId, command)) {
+    return;
+  }
   await prisma.printer.update({
     where: { printerId },
     data: { pendingCommand: command },
@@ -470,27 +759,41 @@ function hexColorToRgbInt(hex) {
 // Push filament type metadata to a specific tool slot on a connect_server printer.
 // The firmware stores this so the load dialog can display brand/type/color info.
 // String values are capped to match firmware fixed-size buffers (XL OOM guard).
+// Push per-slot filament state to the printer via the SET_SLOT_FILAMENT Connect
+// command (handled by the SpoolSync firmware, RAM-only per-MMU-slot store).
+// filamentType null → clear the slot (Unload: tell the printer it's empty, no motion).
 export async function queueFilamentPush(printerId, toolIndex, filamentType, spoolId = null) {
-  const kwargs = { tool: toolIndex };
+  const kwargs = { slot: toolIndex };
   if (filamentType) {
-    kwargs.material = (filamentType.material ?? '').slice(0, 16);
-    kwargs.color = (filamentType.colorHex ?? '').slice(0, 8);
-    if (filamentType.brand) kwargs.brand = filamentType.brand.slice(0, 32);
-    if (filamentType.color) kwargs.color_name = filamentType.color.slice(0, 32);
-    const nozzleTemp = filamentType.nozzleTempMax ?? filamentType.nozzleTempMin;
-    const bedTemp = filamentType.bedTempMax ?? filamentType.bedTempMin;
-    if (nozzleTemp != null) kwargs.nozzle_temp = nozzleTemp;
-    if (bedTemp != null) kwargs.bed_temp = bedTemp;
-    if (filamentType.nozzleTempMin != null) kwargs.preheat_temp = filamentType.nozzleTempMin;
+    kwargs.present = true;
+    if (filamentType.material) kwargs.material = String(filamentType.material).slice(0, 15);
+    if (filamentType.colorHex) {
+      const n = parseInt(String(filamentType.colorHex).replace(/^#/, ''), 16);
+      if (!Number.isNaN(n)) kwargs.color = n & 0xffffff;
+    }
+  } else {
+    kwargs.present = false;
   }
-  if (spoolId) kwargs.spool_id = spoolId.slice(0, 32);
-  return queueCommand(printerId, { command: 'SET_FILAMENT', kwargs });
+  return queueCommand(printerId, { command: 'SET_SLOT_FILAMENT', kwargs });
 }
 
 // Filament operations — GCode commands queued for connect-mode printers.
 // When filamentType is provided, the gcode includes S"<material>" so the firmware
 // can pre-select the type, auto-preheat, and display what to load in the dialog.
 export async function queueFilamentLoad(printerId, slot = 0, filamentType = null) {
+  // On an MMU, "load" means preload the slot INTO the MMU (to FINDA) — M704 —
+  // not push filament all the way to the nozzle (M701). slot/P is 0-based.
+  const printer = await getConnectPrinter(printerId);
+  const isMmu = (printer?.connectionDetails?.extruderCount ?? 1) > 1;
+  if (isMmu) {
+    await queueGcode(printerId, `M704 P${slot}`);
+    // Track the chosen material for this slot (color unknown — no spool linked).
+    if (filamentType?.material) {
+      await queueFilamentPush(printerId, slot, { material: filamentType.material });
+    }
+    return;
+  }
+  // Single-tool: load to the nozzle.
   // W1 = preheat with cancel option; S = pre-select material; O = color as RGB int
   let gcode = `M701 T${slot} W1`;
   if (filamentType?.material) {
@@ -503,6 +806,13 @@ export async function queueFilamentLoad(printerId, slot = 0, filamentType = null
   return queueGcode(printerId, gcode);
 }
 export async function queueFilamentUnload(printerId, slot = 0) {
+  // MMU: eject the slot from the MMU (mirror of M704 preload). Single-tool:
+  // unload from the nozzle (M702).
+  const printer = await getConnectPrinter(printerId);
+  const isMmu = (printer?.connectionDetails?.extruderCount ?? 1) > 1;
+  if (isMmu) {
+    return queueGcode(printerId, `M705 P${slot}`);
+  }
   return queueGcode(printerId, `M702 T${slot}`);
 }
 export async function queueFilamentChange(printerId, slot = 0, filamentType = null) {

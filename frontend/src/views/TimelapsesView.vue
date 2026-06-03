@@ -2,7 +2,7 @@
   <v-container fluid>
     <v-row align="center" class="mb-4">
       <v-col>
-        <h1 class="text-h5 font-weight-bold">Timelapses</h1>
+        <h1 class="text-h5 font-weight-bold">Recordings</h1>
       </v-col>
     </v-row>
 
@@ -94,7 +94,7 @@
       <template #no-data>
         <div class="text-center py-8">
           <v-icon size="48" color="grey-lighten-2">mdi-video-off-outline</v-icon>
-          <div class="text-body-2 text-medium-emphasis mt-2">No timelapse videos found</div>
+          <div class="text-body-2 text-medium-emphasis mt-2">No recordings found</div>
         </div>
       </template>
     </v-data-table>
@@ -102,10 +102,10 @@
     <!-- Delete confirmation dialog -->
     <v-dialog v-model="deleteDialog" max-width="420">
       <v-card rounded="xl">
-        <v-card-title class="pa-4 pb-2 text-subtitle-1 font-weight-bold">Delete Timelapse</v-card-title>
+        <v-card-title class="pa-4 pb-2 text-subtitle-1 font-weight-bold">Delete Recording</v-card-title>
         <v-card-text>
           <p class="text-body-2">
-            Delete the timelapse for job <strong>{{ deleteTarget?.jobId }}</strong> on
+            Delete the recording for job <strong>{{ deleteTarget?.jobId }}</strong> on
             <strong>{{ deleteTarget?.printerName }}</strong>?
           </p>
           <p class="text-caption text-medium-emphasis mt-1">
@@ -229,7 +229,7 @@ async function handleDelete() {
     timelapses.value = timelapses.value.filter((t) => t.key !== deleteTarget.value.key);
     deleteDialog.value = false;
   } catch (err) {
-    deleteError.value = err.response?.data?.message || 'Failed to delete timelapse.';
+    deleteError.value = err.response?.data?.message || 'Failed to delete recording.';
   } finally {
     deleting.value = false;
     deletingKey.value = null;

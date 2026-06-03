@@ -106,6 +106,17 @@ export const websocketService = {
       usePrinterStore().handlePrinterFilesUpdated(data);
     });
 
+    // ── Firmware over-the-air update ───────────────────────────────────────────
+    socket.on('printer:firmware_progress', (data) => {
+      usePrinterStore().handleFirmwareProgress(data);
+    });
+    socket.on('printer:firmware_flashing', (data) => {
+      usePrinterStore().handleFirmwareFlashing(data);
+    });
+    socket.on('printer:firmware_error', (data) => {
+      usePrinterStore().handleFirmwareError(data);
+    });
+
     // Spool loaded/unloaded on a printer holder — refresh printer state so the
     // Kanban and printer detail views reflect the new holder assignment.
     socket.on('printer:spool_loaded', () => {

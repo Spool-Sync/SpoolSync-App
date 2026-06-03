@@ -21,7 +21,10 @@ import {
   authenticateConnectRequest,
   processTelemetry,
   processEvent,
+  nextCommandId,
 } from '../services/connectServerService.js';
+import { getById as getPrinterById } from '../services/printerService.js';
+import { getIO } from '../websocket/index.js';
 
 const router = express.Router();
 const prisma = new PrismaClient();
@@ -46,7 +49,7 @@ router.post('/register', async (req, res) => {
   const existing = await findPrinterByFingerprint(fingerprint);
   if (!existing) {
     // Create a placeholder — user can rename it later
-    await prisma.printer.create({
+    const created = await prisma.printer.create({
       data: {
         name: `Printer ${sn ?? fingerprint.slice(0, 8)}`,
         type: 'prusalink_connect_server',
@@ -62,6 +65,10 @@ router.post('/register', async (req, res) => {
         status: 'UNKNOWN',
       },
     });
+    // Notify the UI so a freshly registered printer appears live (no refresh).
+    try {
+      getIO()?.emit('printer:created', await getPrinterById(created.printerId));
+    } catch { /* socket not ready — non-fatal */ }
   } else {
     // Refresh model/firmware info that may have changed (e.g. after a firmware update).
     const updated = {
@@ -74,6 +81,9 @@ router.post('/register', async (req, res) => {
       where: { printerId: existing.printerId },
       data: { connectionDetails: updated },
     });
+    try {
+      getIO()?.emit('printer:updated', await getPrinterById(existing.printerId));
+    } catch { /* socket not ready — non-fatal */ }
   }
 
   res.set('Code', code).status(200).json({ code });
@@ -128,8 +138,17 @@ router.post('/telemetry', async (req, res) => {
     return res.status(204).end();
   }
 
-  // All commands use the Connect JSON format: {"command":"...","kwargs":{...}}
-  // The firmware's spoolsync_dispatch_command handles both application/json and text/gcode.
+  // The firmware requires a Command-Id header to accept any command (without it
+  // the command is silently ignored), AND it dispatches by Content-Type:
+  //   - text/x.gcode      → raw g-code body  (gcode_command)
+  //   - application/json  → {command,kwargs}  (parse_json_command)
+  // There is NO "Gcode" JSON command, so raw g-code (filament load/unload/change)
+  // must be sent as text/x.gcode with the bare g-code string as the body —
+  // otherwise it parses as an unknown JSON command and is dropped.
+  res.set('Command-Id', String(nextCommandId()));
+  if (pendingCommand.command === 'Gcode' && pendingCommand.kwargs?.gcode) {
+    return res.status(200).set('Content-Type', 'text/x.gcode').send(String(pendingCommand.kwargs.gcode));
+  }
   return res.status(200).set('Content-Type', 'application/json').json(pendingCommand);
 });
 

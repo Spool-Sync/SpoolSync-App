@@ -9,6 +9,9 @@ export const usePrinterStore = defineStore('printers', () => {
   const integrationTypes = ref([]);
   // Per-printer file lists, keyed by printerId
   const printerFilesMap = ref({});
+  // Per-printer firmware-update progress, keyed by printerId:
+  //   { version, model, state: 'pushing'|'flashing'|'error', progress, sent, total, message }
+  const firmwareProgress = ref({});
 
   async function fetchPrinters() {
     loading.value = true;
@@ -139,13 +142,23 @@ export const usePrinterStore = defineStore('printers', () => {
     return data;
   }
 
+  async function getFirmwareAvailable(printerId) {
+    const { data } = await apiClient.get(`/printers/${printerId}/firmware/available`);
+    return data;
+  }
+
+  async function updateFirmware(printerId, version) {
+    const { data } = await apiClient.post(`/printers/${printerId}/firmware/update`, { version });
+    return data;
+  }
+
   async function updateFirmwareSettings(printerId, settings) {
     const { data } = await apiClient.put(`/printers/${printerId}/settings`, settings);
     return data;
   }
 
-  async function firmwareFilamentLoad(printerId, tool) {
-    const { data } = await apiClient.post(`/printers/${printerId}/filament/load`, { tool });
+  async function firmwareFilamentLoad(printerId, tool, material = null) {
+    const { data } = await apiClient.post(`/printers/${printerId}/filament/load`, { tool, material });
     return data;
   }
 
@@ -245,5 +258,24 @@ export const usePrinterStore = defineStore('printers', () => {
     printerFilesMap.value[printerId] = files;
   }
 
-  return { printers, loading, error, integrationTypes, printerFilesMap, fetchPrinters, fetchPrinter, createPrinter, updatePrinter, deletePrinter, syncStatus, setSpoolHolderCount, configureHolder, assignSpool, removeSpool, fetchPrintJobs, reloadFilaments, stageSpool, clearStagedSpool, beginReload, setLeds, stopLeds, listPrinterFiles, startPrinterFilePrint, deletePrinterFile, flashFirmwareFile, getFirmwareSettings, updateFirmwareSettings, firmwareFilamentLoad, firmwareFilamentUnload, firmwareFilamentChange, updateTimelapseConfig, fetchTimelapseVideos, fetchAllTimelapses, deleteTimelapse, pauseJob, resumeJob, stopJob, getTuneState, applyTune, fetchIntegrationTypes, getIntegrationType, handleStatusUpdate, handleJobUpdate, handlePrinterCreated, handlePrinterUpdated, handlePrinterDeleted, handlePrinterFilesUpdated };
+  function handleFirmwareProgress({ printerId, version, model, progress, sent, total }) {
+    if (!printerId) return;
+    firmwareProgress.value[printerId] = { version, model, state: 'pushing', progress, sent, total };
+  }
+
+  function handleFirmwareFlashing({ printerId, version, model }) {
+    if (!printerId) return;
+    firmwareProgress.value[printerId] = { version, model, state: 'flashing', progress: 100 };
+  }
+
+  function handleFirmwareError({ printerId, version, model, message }) {
+    if (!printerId) return;
+    firmwareProgress.value[printerId] = { version, model, state: 'error', message };
+  }
+
+  function clearFirmwareProgress(printerId) {
+    delete firmwareProgress.value[printerId];
+  }
+
+  return { printers, loading, error, integrationTypes, printerFilesMap, firmwareProgress, fetchPrinters, fetchPrinter, createPrinter, updatePrinter, deletePrinter, syncStatus, setSpoolHolderCount, configureHolder, assignSpool, removeSpool, fetchPrintJobs, reloadFilaments, stageSpool, clearStagedSpool, beginReload, setLeds, stopLeds, listPrinterFiles, startPrinterFilePrint, deletePrinterFile, flashFirmwareFile, getFirmwareSettings, updateFirmwareSettings, getFirmwareAvailable, updateFirmware, firmwareFilamentLoad, firmwareFilamentUnload, firmwareFilamentChange, updateTimelapseConfig, fetchTimelapseVideos, fetchAllTimelapses, deleteTimelapse, pauseJob, resumeJob, stopJob, getTuneState, applyTune, fetchIntegrationTypes, getIntegrationType, handleStatusUpdate, handleJobUpdate, handlePrinterCreated, handlePrinterUpdated, handlePrinterDeleted, handlePrinterFilesUpdated, handleFirmwareProgress, handleFirmwareFlashing, handleFirmwareError, clearFirmwareProgress };
 });

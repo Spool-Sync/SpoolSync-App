@@ -45,7 +45,7 @@
 
       <v-container fluid class="pa-2 pa-sm-4 page-view">
         <RouterView v-slot="{ Component, route }">
-          <keep-alive include="PrinterDetailView" :max="5">
+          <keep-alive :include="['PrintersView', 'PrinterDetailView']" :max="6">
             <component :is="Component" :key="route.path" />
           </keep-alive>
         </RouterView>

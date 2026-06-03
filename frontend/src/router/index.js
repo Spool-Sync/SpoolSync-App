@@ -59,10 +59,12 @@ const routes = [
     component: () => import("@/views/OrdersView.vue"),
   },
   {
-    path: "/timelapses",
-    name: "Timelapses",
+    path: "/recordings",
+    name: "Recordings",
     component: () => import("@/views/TimelapsesView.vue"),
   },
+  // Keep old bookmarks/links working
+  { path: "/timelapses", redirect: "/recordings" },
   {
     path: "/files",
     name: "Files",

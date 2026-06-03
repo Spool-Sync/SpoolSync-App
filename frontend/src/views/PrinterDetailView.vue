@@ -282,18 +282,18 @@
                 >{{ jobActionError }}</v-alert>
               </template>
 
-              <!-- Timelapse toggle — only for buddy printers with a camera configured -->
-              <template v-if="printer.cameraUrl && printer.features?.includes('timelapse')">
+              <!-- Recording mode — only for printers with a camera configured -->
+              <template v-if="printer.cameraUrl">
                 <v-divider class="my-3" />
-                <div class="d-flex align-center justify-space-between">
+                <div class="d-flex align-center justify-space-between ga-3">
                   <div class="d-flex align-center ga-2">
                     <div>
-                      <div class="text-body-2 font-weight-medium">Timelapse</div>
-                      <div class="text-caption text-medium-emphasis">Capture a frame on each layer change</div>
+                      <div class="text-body-2 font-weight-medium">Recording</div>
+                      <div class="text-caption text-medium-emphasis">{{ recordingModeHint }}</div>
                     </div>
-                    <!-- Frame counter badge for active job -->
+                    <!-- Frame counter badge for an active timelapse -->
                     <v-chip
-                      v-if="timelapseEnabled && printer.timelapseConfig?.frameCount > 0"
+                      v-if="recordingMode === 'TIMELAPSE' && printer.timelapseConfig?.frameCount > 0"
                       size="x-small"
                       color="primary"
                       variant="tonal"
@@ -302,13 +302,15 @@
                       {{ printer.timelapseConfig.frameCount }} frame{{ printer.timelapseConfig.frameCount === 1 ? '' : 's' }}
                     </v-chip>
                   </div>
-                  <v-switch
-                    :model-value="timelapseEnabled"
-                    color="primary"
+                  <v-select
+                    :model-value="recordingMode"
+                    :items="recordingModeItems"
+                    variant="outlined"
                     density="compact"
                     hide-details
                     :loading="timelapseToggling"
-                    @update:model-value="toggleTimelapse"
+                    style="max-width: 160px"
+                    @update:model-value="setRecordingMode"
                   />
                 </div>
 
@@ -325,43 +327,17 @@
                   {{ timelapseFirmwareError }}
                 </v-alert>
 
-                <template v-if="timelapseEnabled">
-                  <!-- Slicer setup instructions -->
-                  <v-alert
-                    type="info"
-                    variant="tonal"
-                    density="compact"
-                    class="mt-2 text-caption"
-                    icon="mdi-information-outline"
-                  >
-                    Add <code class="mx-1 px-1 rounded bg-surface-variant">M9001</code> to your slicer's
-                    <strong>After layer change G-code</strong> to trigger a snapshot on each layer.
-                  </v-alert>
-
-                  <!-- Park position settings -->
-                  <div class="d-flex ga-2 mt-2">
-                    <v-text-field
-                      v-model.number="timelapseParkX"
-                      label="Park X (mm)"
-                      type="number"
-                      density="compact"
-                      variant="outlined"
-                      hide-details
-                      style="max-width: 120px"
-                      @change="saveTimelapseSettings"
-                    />
-                    <v-text-field
-                      v-model.number="timelapseParkZOffset"
-                      label="Z lift (mm)"
-                      type="number"
-                      density="compact"
-                      variant="outlined"
-                      hide-details
-                      style="max-width: 110px"
-                      @change="saveTimelapseSettings"
-                    />
-                  </div>
-                </template>
+                <!-- Mode explainer -->
+                <v-alert
+                  v-if="recordingMode !== 'DISABLED'"
+                  type="info"
+                  variant="tonal"
+                  density="compact"
+                  class="mt-2 text-caption"
+                  icon="mdi-information-outline"
+                >
+                  {{ recordingModeDetail }}
+                </v-alert>
               </template>
             </v-card-text>
 
@@ -484,16 +460,18 @@
             class="holder-card"
             :class="{
               'holder-card--active': holder.spoolHolderId === activeHolderId,
-              'holder-card--empty': !holder.associatedSpool,
+              'holder-card--empty': !holder.associatedSpool && !printerPresent(holder),
             }"
           >
-            <!-- Color strip -->
+            <!-- Color strip (rainbow 'color wheel' when filament is present but
+                 its color is unknown) -->
             <div
               class="holder-color-strip"
+              :class="{ 'holder-color-strip--unknown': slotColorUnknown(holder) }"
               :style="{
-                background:
-                  holder.associatedSpool?.filamentType?.colorHex ||
-                  'rgba(var(--v-border-color), 0.15)',
+                background: slotColorUnknown(holder)
+                  ? undefined
+                  : (slotColorHex(holder) || 'rgba(var(--v-border-color), 0.15)'),
               }"
             />
 
@@ -537,11 +515,29 @@
                     {{ holder.associatedSpool.filamentType.material }}
                   </v-chip>
                   <v-chip
+                    v-else
+                    size="x-small"
+                    variant="tonal"
+                    color="warning"
+                    prepend-icon="mdi-help-circle-outline"
+                  >
+                    Unknown material
+                  </v-chip>
+                  <v-chip
                     v-if="holder.associatedSpool.filamentType?.color"
                     size="x-small"
                     variant="tonal"
                   >
                     {{ holder.associatedSpool.filamentType.color }}
+                  </v-chip>
+                  <v-chip
+                    v-else
+                    size="x-small"
+                    variant="tonal"
+                    color="warning"
+                    prepend-icon="mdi-palette-outline"
+                  >
+                    Unknown color
                   </v-chip>
                 </div>
 
@@ -591,6 +587,30 @@
                 </div>
               </template>
 
+              <!-- Loaded on the printer but no spool linked in SpoolSync -->
+              <template v-else-if="printerPresent(holder)">
+                <div class="text-caption font-weight-medium text-truncate">
+                  Filament loaded
+                </div>
+                <div class="d-flex align-center ga-1 mt-0.5 mb-2">
+                  <v-chip size="x-small" variant="tonal">
+                    {{ slotMaterial(holder) || "Unknown material" }}
+                  </v-chip>
+                  <v-chip
+                    v-if="!slotColorHex(holder)"
+                    size="x-small"
+                    variant="tonal"
+                    color="warning"
+                    prepend-icon="mdi-palette-outline"
+                  >
+                    Unknown color
+                  </v-chip>
+                </div>
+                <div class="text-caption text-medium-emphasis mb-3 flex-grow-1">
+                  No spool linked
+                </div>
+              </template>
+
               <div
                 v-else
                 class="text-caption text-medium-emphasis mb-3 flex-grow-1"
@@ -626,24 +646,7 @@
                       />
                     </template>
                   </v-tooltip>
-                  <v-tooltip
-                    v-if="hasFilamentReload"
-                    location="top"
-                    text="Stage unload"
-                  >
-                    <template #activator="{ props: tip }">
-                      <v-btn
-                        v-bind="tip"
-                        size="x-small"
-                        variant="tonal"
-                        color="warning"
-                        icon="mdi-tray-minus"
-                        :disabled="!!holder.stagedEmpty"
-                        @click="handleStageEmpty(holder)"
-                      />
-                    </template>
-                  </v-tooltip>
-                  <v-tooltip v-else location="top" text="Replace spool">
+                  <v-tooltip v-if="!hasFilamentReload" location="top" text="Replace spool">
                     <template #activator="{ props: tip }">
                       <v-btn
                         v-bind="tip"
@@ -655,7 +658,34 @@
                       />
                     </template>
                   </v-tooltip>
-                  <v-tooltip location="top" text="Unload spool">
+                  <v-tooltip location="top" text="Mark as unloaded">
+                    <template #activator="{ props: tip }">
+                      <v-btn
+                        v-bind="tip"
+                        size="x-small"
+                        variant="tonal"
+                        color="error"
+                        icon="mdi-tray-minus"
+                        @click="handleRemoveSpool(holder)"
+                      />
+                    </template>
+                  </v-tooltip>
+                </template>
+                <!-- Loaded on the printer but not linked: offer Link + no-motion Unload -->
+                <template v-else-if="printerPresent(holder)">
+                  <v-tooltip location="top" text="Link a spool to this filament">
+                    <template #activator="{ props: tip }">
+                      <v-btn
+                        v-bind="tip"
+                        size="x-small"
+                        variant="tonal"
+                        color="primary"
+                        icon="mdi-link-variant"
+                        @click="openAssignDialog(holder)"
+                      />
+                    </template>
+                  </v-tooltip>
+                  <v-tooltip location="top" text="Mark as unloaded">
                     <template #activator="{ props: tip }">
                       <v-btn
                         v-bind="tip"
@@ -716,13 +746,13 @@
                     />
                   </template>
                 </v-tooltip>
-                <v-tooltip location="top" text="Unload filament">
+                <v-tooltip location="top" text="Eject filament">
                   <template #activator="{ props: tip }">
                     <v-btn
                       v-bind="tip"
                       size="x-small"
                       variant="outlined"
-                      icon="mdi-arrow-collapse-up"
+                      icon="mdi-eject"
                       :loading="
                         holderFirmwareLoading[holder.spoolHolderId] === 'unload'
                       "
@@ -1000,7 +1030,7 @@
 
       <!-- ── Timelapse Gallery ──────────────────────────────────────────── -->
       <v-card
-        v-if="printer.features?.includes('timelapse') && (timelapseVideos.length > 0 || timelapseVideosLoading)"
+        v-if="printer.cameraUrl && (timelapseVideos.length > 0 || timelapseVideosLoading)"
         rounded="xl"
         class="mb-4"
       >
@@ -1135,6 +1165,134 @@
           </div>
         </v-card-text>
       </v-card>
+
+      <!-- ── Firmware Update (OTA, connect_server printers) ───────────────── -->
+      <v-card
+        v-if="isConnectServer"
+        rounded="xl"
+        class="mb-4"
+      >
+        <v-card-title class="pa-4 pb-2 d-flex align-center ga-2 text-subtitle-1 font-weight-bold">
+          <v-icon size="20">mdi-cloud-download-outline</v-icon>
+          Firmware Update
+          <v-spacer />
+          <v-btn
+            size="small"
+            variant="text"
+            :loading="firmwareLoading"
+            icon="mdi-refresh"
+            @click="loadFirmwareAvailable"
+          />
+        </v-card-title>
+        <v-divider />
+        <v-card-text class="pa-4">
+          <div class="d-flex align-center justify-space-between mb-3">
+            <div>
+              <div class="text-caption text-medium-emphasis">Installed version</div>
+              <div class="text-body-1 font-weight-medium">
+                {{ printer.connectionDetails?.firmwareVersion ?? printer.connectionDetails?.firmware ?? 'Unknown' }}
+              </div>
+            </div>
+            <v-chip v-if="firmwareAvailable?.model" size="small" variant="tonal" prepend-icon="mdi-printer-3d">
+              {{ firmwareAvailable.model }}
+            </v-chip>
+          </div>
+
+          <!-- Push / flash in progress -->
+          <template v-if="firmwareProgress && firmwareProgress.state !== 'error'">
+            <div class="text-body-2 mb-1">
+              {{ firmwareProgress.state === 'flashing'
+                ? 'Flashing — the printer will reboot…'
+                : `Pushing ${firmwareProgress.version} (${firmwareProgress.progress || 0}%)` }}
+            </div>
+            <v-progress-linear
+              :model-value="firmwareProgress.progress || 0"
+              :indeterminate="firmwareProgress.state === 'flashing'"
+              color="primary"
+              height="8"
+              rounded
+            />
+          </template>
+
+          <!-- Picker / errors -->
+          <template v-else>
+            <v-alert
+              v-if="firmwareProgress?.state === 'error'"
+              type="error"
+              variant="tonal"
+              density="compact"
+              class="mb-3"
+              closable
+              @click:close="printerStore.clearFirmwareProgress(printer.printerId)"
+            >
+              {{ firmwareProgress.message || 'Firmware update failed' }}
+            </v-alert>
+
+            <v-alert
+              v-if="firmwareAvailable && !firmwareAvailable.canUpdate && firmwareAvailable.reason"
+              type="info"
+              variant="tonal"
+              density="compact"
+              class="mb-3"
+            >
+              {{ firmwareAvailable.reason }}
+            </v-alert>
+
+            <div
+              v-if="!firmwareLoading && (firmwareAvailable?.versions?.length ?? 0) === 0"
+              class="text-body-2 text-medium-emphasis"
+            >
+              No firmware versions have been published for this model yet.
+            </div>
+            <div v-else class="d-flex align-center ga-2">
+              <v-select
+                v-model="selectedFirmwareVersion"
+                :items="firmwareVersionItems"
+                item-title="title"
+                item-value="value"
+                label="Version"
+                density="compact"
+                hide-details
+                variant="outlined"
+                class="flex-grow-1"
+                :loading="firmwareLoading"
+              />
+              <v-btn
+                color="primary"
+                :disabled="!firmwareAvailable?.canUpdate || !selectedFirmwareVersion || printerBusy || selectedIsCurrent"
+                :loading="firmwareUpdating"
+                @click="firmwareUpdateDialog = true"
+              >
+                Update
+              </v-btn>
+            </div>
+            <div v-if="printerBusy" class="text-caption text-warning mt-2 d-flex align-center ga-1">
+              <v-icon size="14">mdi-alert</v-icon>
+              Printer is busy — updates are disabled while a job is active.
+            </div>
+            <div v-else-if="selectedIsCurrent && !firmwareLoading" class="text-caption text-medium-emphasis mt-2">
+              This is the currently installed version.
+            </div>
+          </template>
+        </v-card-text>
+      </v-card>
+
+      <!-- Confirm firmware update -->
+      <v-dialog v-model="firmwareUpdateDialog" max-width="440">
+        <v-card rounded="xl">
+          <v-card-title class="pa-4">Update firmware?</v-card-title>
+          <v-card-text class="px-4">
+            Push firmware <strong>{{ selectedFirmwareVersion }}</strong> to
+            <strong>{{ printer?.name }}</strong> over the network and flash it. The
+            printer will reboot when the update completes — make sure it is not printing.
+          </v-card-text>
+          <v-card-actions class="px-4 pb-4">
+            <v-spacer />
+            <v-btn variant="text" @click="firmwareUpdateDialog = false">Cancel</v-btn>
+            <v-btn color="primary" :loading="firmwareUpdating" @click="doFirmwareUpdate">Update &amp; flash</v-btn>
+          </v-card-actions>
+        </v-card>
+      </v-dialog>
 
       <!-- ── Print History ───────────────────────────────────────────────── -->
       <v-card rounded="xl">
@@ -1395,15 +1553,7 @@
               The spool will be committed when you click "Begin Reload".
             </template>
           </p>
-          <v-select
-            v-model="stageSpoolId"
-            :items="availableSpools"
-            item-title="label"
-            item-value="spoolId"
-            label="Select next spool"
-            variant="outlined"
-            density="compact"
-          />
+          <SpoolPicker v-model="stageSpoolId" :spools="spoolStore.spools" />
         </v-card-text>
         <v-card-actions class="pa-4 pt-0">
           <v-spacer />
@@ -1431,15 +1581,7 @@
           {{ assignTarget?.name }}
         </v-card-title>
         <v-card-text>
-          <v-select
-            v-model="assignSpoolId"
-            :items="availableSpools"
-            item-title="label"
-            item-value="spoolId"
-            label="Select Spool"
-            variant="outlined"
-            density="compact"
-          />
+          <SpoolPicker v-model="assignSpoolId" :spools="spoolStore.spools" />
         </v-card-text>
         <v-card-actions class="pa-4 pt-0">
           <v-spacer />
@@ -1451,6 +1593,33 @@
             @click="confirmAssign"
             >Load</v-btn
           >
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <!-- Material selector for the firmware "Load filament" action -->
+    <v-dialog v-model="loadMaterialDialog" max-width="420">
+      <v-card rounded="xl">
+        <v-card-title class="pa-4">
+          Load filament onto {{ loadMaterialTarget?.name }}
+        </v-card-title>
+        <v-card-text>
+          <p class="text-caption text-medium-emphasis mb-3">
+            Pick the filament material being loaded. The printer preloads the slot
+            and tracks this material (color stays unknown until you link a spool).
+          </p>
+          <v-select
+            v-model="loadMaterial"
+            :items="FILAMENT_MATERIALS"
+            label="Material"
+            variant="outlined"
+            density="compact"
+          />
+        </v-card-text>
+        <v-card-actions class="pa-4 pt-0">
+          <v-spacer />
+          <v-btn @click="loadMaterialDialog = false">Cancel</v-btn>
+          <v-btn color="primary" :disabled="!loadMaterial" @click="confirmFirmwareLoad">Load</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -1560,6 +1729,7 @@ import { ref, computed, onMounted, onActivated, watchEffect } from "vue";
 import { useRoute } from "vue-router";
 import PrinterStatusChip from "@/components/PrinterStatusChip.vue";
 import PrinterForm from "@/components/forms/PrinterForm.vue";
+import SpoolPicker from "@/components/SpoolPicker.vue";
 import { usePrinterStore } from "@/store/printers";
 import { useSpoolStore } from "@/store/spools";
 import { useAuthStore } from "@/store/auth";
@@ -1689,6 +1859,15 @@ const stageSpoolId = ref(null);
 const staging = ref(false);
 const reloading = ref(false);
 
+// Material picker shown by the firmware "Load filament" button.
+const loadMaterialDialog = ref(false);
+const loadMaterialTarget = ref(null);
+const loadMaterial = ref("PLA");
+const FILAMENT_MATERIALS = [
+  "PLA", "PETG", "ASA", "ABS", "PC", "PVB", "HIPS", "PP",
+  "FLEX", "PA", "PLA-CF", "PETG-CF", "PA-CF",
+];
+
 const hasStagedSlots = computed(
   () =>
     printer.value?.spoolHolders.some((h) => h.stagedSpoolId || h.stagedEmpty) ??
@@ -1735,6 +1914,67 @@ const hasFilamentReload = computed(() =>
   printer.value?.features?.includes('filament_reload') || printer.value?.connectMode === 'connect_server',
 );
 
+// ── Firmware over-the-air update (connect_server printers) ──────────────────
+const isConnectServer = computed(() => printer.value?.connectMode === 'connect_server');
+const firmwareAvailable = ref(null);
+const firmwareLoading = ref(false);
+const firmwareUpdating = ref(false);
+const selectedFirmwareVersion = ref(null);
+const firmwareUpdateDialog = ref(false);
+
+const firmwareProgress = computed(() =>
+  printer.value ? printerStore.firmwareProgress[printer.value.printerId] ?? null : null,
+);
+const printerBusy = computed(() =>
+  printer.value?.status === 'PRINTING' || printer.value?.status === 'PAUSED',
+);
+const firmwareVersionItems = computed(() =>
+  (firmwareAvailable.value?.versions ?? []).map((v) => ({
+    title: v.isCurrent ? `${v.version} (installed)` : v.version,
+    value: v.version,
+  })),
+);
+const selectedIsCurrent = computed(() =>
+  !!(firmwareAvailable.value?.versions ?? []).find((v) => v.version === selectedFirmwareVersion.value)?.isCurrent,
+);
+
+async function loadFirmwareAvailable() {
+  if (!printer.value) return;
+  firmwareLoading.value = true;
+  try {
+    const data = await printerStore.getFirmwareAvailable(printer.value.printerId);
+    firmwareAvailable.value = data;
+    const list = data?.versions ?? [];
+    // Default to the newest version that isn't already installed.
+    selectedFirmwareVersion.value = (list.find((v) => !v.isCurrent) ?? list[0])?.version ?? null;
+  } catch (err) {
+    firmwareAvailable.value = {
+      versions: [], canUpdate: false,
+      reason: err.response?.data?.message || 'Failed to load firmware versions',
+    };
+  } finally {
+    firmwareLoading.value = false;
+  }
+}
+
+async function doFirmwareUpdate() {
+  if (!printer.value || !selectedFirmwareVersion.value) return;
+  firmwareUpdating.value = true;
+  try {
+    await printerStore.updateFirmware(printer.value.printerId, selectedFirmwareVersion.value);
+    // Seed local progress immediately; Socket.IO events take it from here.
+    printerStore.handleFirmwareProgress({
+      printerId: printer.value.printerId, version: selectedFirmwareVersion.value, progress: 0,
+    });
+    uiStore.notify({ message: `Pushing firmware ${selectedFirmwareVersion.value} to ${printer.value.name}…`, type: 'info' });
+    firmwareUpdateDialog.value = false;
+  } catch (err) {
+    uiStore.notify({ message: err.response?.data?.message || 'Failed to start firmware update', type: 'error' });
+  } finally {
+    firmwareUpdating.value = false;
+  }
+}
+
 const firmwareSettings = ref(null);
 const settingsLoading = ref(false);
 const settingsSaving = ref(false);
@@ -1746,11 +1986,29 @@ const settingsForm = ref({
 });
 
 // Timelapse state
-const timelapseEnabled = ref(false);
-const timelapseParkX = ref(10);
-const timelapseParkZOffset = ref(5);
+const recordingMode = ref('DISABLED');
 const timelapseToggling = ref(false);
 const timelapseFirmwareError = ref(null);
+
+const recordingModeItems = [
+  { title: 'Disabled', value: 'DISABLED' },
+  { title: 'Timelapse', value: 'TIMELAPSE' },
+  { title: 'Print', value: 'PRINT' },
+];
+const recordingModeHint = computed(() => ({
+  DISABLED: 'No recording during prints',
+  TIMELAPSE: 'Frame every 15 s, compiled to a sped-up video',
+  PRINT: 'Full real-time video of the print',
+}[recordingMode.value] ?? ''));
+const recordingModeDetail = computed(() =>
+  recordingMode.value === 'PRINT'
+    ? 'Records the camera as a full-length video for the entire print. Large files; the recording appears under Recordings when the print finishes.'
+    : 'Captures one camera frame every 15 seconds while printing, then compiles them into a sped-up timelapse under Recordings when the print finishes.',
+);
+
+function modeFromConfig(cfg) {
+  return cfg?.mode ?? (cfg?.enabled ? 'TIMELAPSE' : 'DISABLED');
+}
 const timelapseVideos = ref([]);
 const timelapseVideosLoading = ref(false);
 
@@ -1818,19 +2076,12 @@ onMounted(async () => {
   if (printerData.features?.includes("file_print")) {
     loadPrinterFiles(printerData.printerId);
   }
-  if (printerData.features?.includes("timelapse")) {
-    // Sync timelapse enabled state from timelapseConfig
-    timelapseEnabled.value = printerData.timelapseConfig?.enabled ?? false;
+  if (printerData.connectMode === "connect_server") {
+    loadFirmwareAvailable();
+  }
+  if (printerData.cameraUrl) {
+    recordingMode.value = modeFromConfig(printerData.timelapseConfig);
     loadTimelapseVideos(printerData.printerId);
-    // Fetch park settings from firmware if available
-    if (printerData.features?.includes("spoolsync_settings")) {
-      printerStore.getFirmwareSettings(printerData.printerId)
-        .then((s) => {
-          timelapseParkX.value = s.timelapse_park_x ?? 10;
-          timelapseParkZOffset.value = s.timelapse_park_z_offset ?? 5;
-        })
-        .catch(() => {});
-    }
   }
 });
 
@@ -1856,8 +2107,9 @@ onActivated(async () => {
     loading.value = false;
     if (printerData.features?.includes("spoolsync_settings")) loadFirmwareSettings();
     if (printerData.features?.includes("file_print")) loadPrinterFiles(printerData.printerId);
-    if (printerData.features?.includes("timelapse")) {
-      timelapseEnabled.value = printerData.timelapseConfig?.enabled ?? false;
+    if (printerData.connectMode === "connect_server") loadFirmwareAvailable();
+    if (printerData.cameraUrl) {
+      recordingMode.value = modeFromConfig(printerData.timelapseConfig);
       loadTimelapseVideos(printerData.printerId);
     }
   } else if (!loading.value) {
@@ -1872,13 +2124,6 @@ onActivated(async () => {
   }
 });
 
-const availableSpools = computed(() =>
-  spoolStore.spools.map((s) => ({
-    spoolId: s.spoolId,
-    label:
-      `${s.filamentType?.brand ?? ""} ${s.filamentType?.name ?? ""} · ${s.filamentType?.color ?? "Standard"}`.trim(),
-  })),
-);
 
 const groupedPrintJobs = computed(() => {
   const groups = new Map();
@@ -1912,6 +2157,31 @@ function remainingGrams(holder) {
   const tare = spool.filamentType?.spoolWeight_g ?? 200;
   const current = holder.currentWeight_g ?? spool.currentWeight_g ?? 0;
   return Math.round(Math.max(0, current - tare));
+}
+
+// Per-slot filament the PRINTER reports via telemetry (0-indexed by slotIndex).
+function printerSlot(holder) {
+  const idx = holder.slotIndex ?? -1;
+  if (idx < 0) return null;
+  return printer.value?.currentJobDetails?.slotFilament?.[idx] ?? null;
+}
+function printerPresent(holder) {
+  return !!printerSlot(holder)?.present;
+}
+// Effective color/material for a slot: prefer the linked spool, else what the
+// printer reports.
+function slotColorHex(holder) {
+  return holder.associatedSpool?.filamentType?.colorHex || printerSlot(holder)?.color || null;
+}
+function slotMaterial(holder) {
+  return holder.associatedSpool?.filamentType?.material || printerSlot(holder)?.material || null;
+}
+
+// True when filament is present (a linked spool, or the printer reports it loaded)
+// but we don't have a known color for it. Drives the rainbow "color wheel" strip.
+function slotColorUnknown(holder) {
+  const hasFilament = !!holder.associatedSpool || printerPresent(holder);
+  return hasFilament && !slotColorHex(holder);
 }
 
 function weightPct(holder) {
@@ -1985,12 +2255,10 @@ async function confirmAssign() {
 }
 
 async function handleRemoveSpool(holder) {
-  // For printers with staged reload, route through staging so the
-  // physical unload is deferred to "Begin Reload" rather than happening immediately.
-  if (hasFilamentReload.value) {
-    await handleStageEmpty(holder);
-    return;
-  }
+  // "Mark as unloaded" = mark the filament removed with NO printer motion
+  // (clears the DB slot + sends SET_SLOT_FILAMENT clear). This deliberately does
+  // NOT route through the reload-staging flow, which physically ejects (M705) on
+  // "Begin Reload". Physical unload is the separate "Eject" button.
   if (printer.value?.status === "PRINTING") {
     pendingOverrideAction = async () => {
       printer.value = await printerStore.removeSpool(
@@ -2183,29 +2451,21 @@ async function applyTune() {
   }
 }
 
-async function toggleTimelapse(val) {
+async function setRecordingMode(mode) {
+  const prev = recordingMode.value;
+  recordingMode.value = mode; // optimistic
   timelapseToggling.value = true;
   timelapseFirmwareError.value = null;
   try {
-    const result = await printerStore.updateTimelapseConfig(printer.value.printerId, { enabled: val });
-    timelapseEnabled.value = val;
-    if (result?.firmwareWarning) {
-      timelapseFirmwareError.value = result.firmwareWarning;
-    }
+    const updated = await printerStore.updateTimelapseConfig(printer.value.printerId, { mode });
+    if (updated?.timelapseConfig) printer.value.timelapseConfig = updated.timelapseConfig;
   } catch (err) {
+    recordingMode.value = prev; // revert on failure
     const msg = err.response?.data?.message;
-    timelapseFirmwareError.value = msg || 'Could not save timelapse setting — check the printer is reachable and the API key is correct.';
+    timelapseFirmwareError.value = msg || 'Could not save the recording mode — please try again.';
   } finally {
     timelapseToggling.value = false;
   }
-}
-
-async function saveTimelapseSettings() {
-  if (!printer.value?.features?.includes("timelapse")) return;
-  await printerStore.updateFirmwareSettings(printer.value.printerId, {
-    timelapse_park_x: timelapseParkX.value,
-    timelapse_park_z_offset: timelapseParkZOffset.value,
-  });
 }
 
 async function loadTimelapseVideos(printerId) {
@@ -2274,8 +2534,19 @@ async function stopLedEffect() {
   }
 }
 
-async function firmwareLoad(holder) {
+function firmwareLoad(holder) {
+  // Ask which material is being loaded, then preload (M704) and track it.
+  loadMaterialTarget.value = holder;
+  loadMaterial.value =
+    holder.associatedSpool?.filamentType?.material || "PLA";
+  loadMaterialDialog.value = true;
+}
+
+async function confirmFirmwareLoad() {
+  const holder = loadMaterialTarget.value;
+  if (!holder) return;
   const id = holder.spoolHolderId;
+  loadMaterialDialog.value = false;
   holderFirmwareLoading.value = {
     ...holderFirmwareLoading.value,
     [id]: "load",
@@ -2284,6 +2555,7 @@ async function firmwareLoad(holder) {
     await printerStore.firmwareFilamentLoad(
       printer.value.printerId,
       holder.slotIndex ?? 0,
+      loadMaterial.value || null,
     );
   } finally {
     const copy = { ...holderFirmwareLoading.value };
@@ -2600,6 +2872,14 @@ function formatJobDate(iso) {
 .holder-color-strip {
   height: 6px;
   flex-shrink: 0;
+}
+
+/* Rainbow "color wheel" — filament present but its color is unknown. */
+.holder-color-strip--unknown {
+  background: conic-gradient(
+    from 0deg,
+    #ff0000, #ff8000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000
+  );
 }
 
 .holder-body {

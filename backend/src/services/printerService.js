@@ -2,6 +2,7 @@ import { PrismaClient } from '@prisma/client';
 import { getIO } from '../websocket/index.js';
 import * as integrationService from './integrationService.js';
 import { updateWeight } from './spoolService.js';
+import * as recordingService from './recordingService.js';
 import logger from '../middleware/logger.js';
 import {
   queueFilamentLoad,
@@ -99,6 +100,22 @@ export async function syncStatus(printerId) {
       }
     }
 
+    // ── Camera recording (timelapse / print video) ───────────────────────────
+    // Start when the printer is printing and nothing is recording yet (also
+    // resumes after a server restart); finalize once it stops printing. PAUSED
+    // is treated as still-printing so a pause doesn't split the recording.
+    if (newStatus === 'PRINTING' && !recordingService.isRecording(printerId)) {
+      recordingService.startRecording(printer)
+        .catch((e) => logger.error(`[recording] start failed for ${printerId}: ${e.message}`));
+    } else if (
+      newStatus !== 'PRINTING' &&
+      newStatus !== 'PAUSED' &&
+      recordingService.isRecording(printerId)
+    ) {
+      recordingService.stopRecording(printerId)
+        .catch((e) => logger.error(`[recording] stop failed for ${printerId}: ${e.message}`));
+    }
+
     // ── Transition: PRINTING → completed ─────────────────────────────────────
     if (prevStatus === 'PRINTING' && PRINT_COMPLETED_STATES.has(newStatus)) {
       const jobStartedAt = printer.printingStartedAt ?? new Date();
@@ -173,12 +190,58 @@ export async function syncStatus(printerId) {
 }
 
 // Set the number of spool holder slots for a printer.
-// Creates holders up to `count`; removes extras (preferring empty ones).
+// In-process per-printer lock so concurrent telemetry/INFO events (e.g. during a
+// flapping registration) can't run the read-modify-write below at the same time
+// and each create a full set of holders → duplicate slots.
+const holderCountLocks = new Map();
+
+// Creates holders up to `count`; removes extras (preferring empty ones). Also
+// self-heals any pre-existing duplicate slotIndexes (one holder per slotIndex,
+// preferring the occupied one) before adjusting the count.
 export async function setSpoolHolderCount(printerId, count) {
-  const existing = await prisma.spoolHolder.findMany({
+  // Serialize per printer: chain onto any in-flight call for the same printer.
+  const prev = holderCountLocks.get(printerId) ?? Promise.resolve();
+  const mine = prev
+    .catch(() => {}) // a failed predecessor must not break the chain
+    .then(() => _setSpoolHolderCountLocked(printerId, count));
+  holderCountLocks.set(printerId, mine);
+  try {
+    return await mine;
+  } finally {
+    // Clean up only if no later call chained after us.
+    if (holderCountLocks.get(printerId) === mine) {
+      holderCountLocks.delete(printerId);
+    }
+  }
+}
+
+async function _setSpoolHolderCountLocked(printerId, count) {
+  let existing = await prisma.spoolHolder.findMany({
     where: { attachedPrinterId: printerId, assignmentType: 'PRINTER' },
     orderBy: { slotIndex: 'asc' },
   });
+
+  // Self-heal: collapse duplicate slotIndexes (keep the occupied one if any).
+  const bySlot = new Map();
+  const dupes = [];
+  for (const h of existing) {
+    const keep = bySlot.get(h.slotIndex);
+    if (!keep) {
+      bySlot.set(h.slotIndex, h);
+    } else if (!keep.associatedSpoolId && h.associatedSpoolId) {
+      // The newcomer is occupied; prefer it and drop the previous (empty) one.
+      dupes.push(keep);
+      bySlot.set(h.slotIndex, h);
+    } else {
+      dupes.push(h);
+    }
+  }
+  for (const h of dupes) {
+    await prisma.spoolHolder.delete({ where: { spoolHolderId: h.spoolHolderId } });
+  }
+  if (dupes.length > 0) {
+    existing = [...bySlot.values()].sort((a, b) => (a.slotIndex ?? 0) - (b.slotIndex ?? 0));
+  }
 
   const diff = count - existing.length;
 
@@ -293,8 +356,9 @@ export async function assignSpoolToHolder(spoolHolderId, spoolId, force = false)
     if (prevPrinter) getIO()?.emit('printer:updated', prevPrinter);
   }
 
-  // Push filament type to firmware if the integration supports it (non-fatal).
-  if (updated.connectMode === 'connect_server' && updated.features?.includes('filament_push')) {
+  // Push filament type to the printer (SET_SLOT_FILAMENT, non-fatal). SpoolSync
+  // firmware (connect_server) always handles it; no feature flag needed.
+  if (updated.connectMode === 'connect_server') {
     const spool = updated.spoolHolders.find(h => h.spoolHolderId === spoolHolderId);
     const toolIndex = spool?.slotIndex ?? -1;
     if (toolIndex >= 0 && spool?.associatedSpool?.filamentType) {
@@ -350,8 +414,9 @@ export async function removeSpoolFromHolder(spoolHolderId, force = false) {
   const printer = await getById(holder.attachedPrinterId);
   getIO()?.emit('printer:updated', printer);
 
-  // Clear filament metadata on firmware (non-fatal).
-  if (printer.connectMode === 'connect_server' && printer.features?.includes('filament_push')) {
+  // Clear the slot's filament on the printer (Unload: tell it the filament was
+  // removed, no eject motion). SET_SLOT_FILAMENT present=false, non-fatal.
+  if (printer.connectMode === 'connect_server') {
     const toolIndex = holder.slotIndex ?? -1;
     if (toolIndex >= 0) {
       await queueFilamentPush(printer.printerId, toolIndex, null);

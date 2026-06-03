@@ -86,7 +86,7 @@ const navItems = computed(() => [
 
   { divider: true, key: "printers" },
   { title: "Printers",   icon: "mdi-printer-3d",               to: "/printers" },
-  { title: "Timelapses", icon: "mdi-video-outline",            to: "/timelapses" },
+  { title: "Recordings", icon: "mdi-video-outline",            to: "/recordings" },
   { title: "Files",      icon: "mdi-file-code-outline",        to: "/files" },
 
   { divider: true, key: "orders" },
