@@ -85,13 +85,34 @@ function parseSlotFilament(slot) {
   for (const [key, v] of Object.entries(slot)) {
     const n = parseInt(key, 10); // firmware emits 1-based slot numbers
     if (Number.isNaN(n) || !v || typeof v !== 'object') continue;
+    const material = v.material || null;
     out[n - 1] = {
-      present: !!v.present,
+      // "present" = filament physically in this slot. The firmware's per-slot
+      // `present` is SpoolSync's own tracking flag; ALSO treat a printer-reported
+      // material as present, so filament the printer loaded but SpoolSync doesn't
+      // know about surfaces as loaded-but-unlinked ("Unknown") rather than Empty.
+      present: !!v.present || !!material,
       color: v.color ?? null, // "#RRGGBB" or absent when unknown
-      material: v.material || null,
+      material,
     };
   }
   return Object.keys(out).length ? out : null;
+}
+
+// Resolve per-slot filament for this telemetry tick. Single-tool printers (e.g. a
+// CoreOne/MK4 with no MMU) don't emit a per-slot `slot` object, so derive slot 0
+// from the top-level `material` the printer reports — that way filament loaded on
+// the tool but not linked in SpoolSync still shows as "Unknown" instead of "Empty".
+// For single-tool the state is definitive each tick (present iff material). For
+// multi-tool with no slot data this tick, keep the last known map.
+function computeSlotFilament(body, prev) {
+  const perSlot = parseSlotFilament(body.slot);
+  if (perSlot) return perSlot;
+  if ((body.slot_count ?? 1) <= 1) {
+    const material = body.material && String(body.material).length ? body.material : null;
+    return { 0: { present: !!material, color: null, material } };
+  }
+  return prev ?? null; // multi-tool, no slot info this tick — preserve last known
 }
 
 // ── Catalog-over-WebSocket (Type → Brand → Color), paginated ─────────────────
@@ -316,7 +337,7 @@ export async function processTelemetry(printer, body) {
     slotCount: body.slot_count ?? 1,
     // Per-slot filament the PRINTER reports (present/color/material), keyed by
     // 0-based slotIndex. Used to show the loaded-but-unlinked state in the UI.
-    slotFilament: parseSlotFilament(body.slot) ?? printer.currentJobDetails?.slotFilament ?? null,
+    slotFilament: computeSlotFilament(body, printer.currentJobDetails?.slotFilament),
     // Per-tool temperatures [{slot, temp, material}, ...] — only sent by connect_server firmware
     toolTemps: Array.isArray(body.tools) ? body.tools : (printer.currentJobDetails?.toolTemps ?? null),
     // Whether a filament load/unload FSM is currently active on the printer
