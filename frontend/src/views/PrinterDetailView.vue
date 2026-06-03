@@ -851,6 +851,7 @@
 
         <v-data-table
           v-else
+          v-model:sort-by="printerFilesSortBy"
           :headers="printerFileHeaders"
           :items="printerFiles"
           :items-per-page="25"
@@ -1743,6 +1744,9 @@ const authStore = useAuthStore();
 const uiStore = useUiStore();
 // Printer-native file state
 const printerFiles = ref([]);
+// Default the file list to newest-first (by the "Modified" column); users can
+// still re-sort by clicking column headers.
+const printerFilesSortBy = ref([{ key: 'timestamp', order: 'desc' }]);
 const printerFilesLoading = ref(false);
 const printerFilesError = ref(null);
 const printerFilesPending = ref(false); // connect_server: waiting for firmware to respond

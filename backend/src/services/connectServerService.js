@@ -412,9 +412,17 @@ export async function processTelemetry(printer, body) {
   });
 
   // Reverse channel: sync spool selections made on the printer LCD back to the DB.
-  // Firmware sends the full slot_spools array every 30 min and on any change.
-  if (Array.isArray(body.slot_spools) && body.slot_spools.length > 0) {
-    await _syncSlotSpools(printer.printerId, body.slot_spools);
+  // The firmware reports the chosen spool either as an explicit slot_spools array
+  // or, more commonly (on-printer wizard), as a spool_id embedded in each slot of
+  // the telemetry `slot` object (1-based keys → 0-based slotIndex).
+  let slotSpools = Array.isArray(body.slot_spools) ? body.slot_spools : [];
+  if (slotSpools.length === 0 && body.slot && typeof body.slot === 'object') {
+    slotSpools = Object.entries(body.slot)
+      .map(([key, v]) => ({ slot: parseInt(key, 10) - 1, spool_id: v?.spool_id }))
+      .filter((e) => !Number.isNaN(e.slot) && e.slot >= 0 && e.spool_id);
+  }
+  if (slotSpools.length > 0) {
+    await _syncSlotSpools(printer.printerId, slotSpools);
   }
 
   // Catalog wizard pages take priority (interactive), then user-triggered

@@ -286,6 +286,10 @@ function onDropHolder(holder, printer) {
   width: 280px;
   min-width: 280px;
   flex-shrink: 0;
+  /* Cap the height (matching the storage columns) so the existing overflow-y
+     actually scrolls when there are many printers/holders, instead of growing
+     past the viewport and being clipped by .kanban-layout's overflow:hidden. */
+  max-height: calc(100vh - 280px);
   overflow-y: auto;
   overflow-x: hidden;
   padding-right: 2px;
