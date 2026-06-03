@@ -812,6 +812,20 @@ export async function queueFilamentPush(printerId, toolIndex, filamentType, spoo
   return queueCommand(printerId, { command: 'SET_SLOT_FILAMENT', kwargs });
 }
 
+// Mark a connect_server printer OFFLINE, driven by the WS socket lifecycle (see
+// connectWs's 5s grace timer) rather than the slow telemetry-staleness poll.
+// Idempotent: only writes + emits when the status actually changes.
+export async function markPrinterOffline(printerId) {
+  const res = await prisma.printer.updateMany({
+    where: { printerId, status: { not: 'OFFLINE' } },
+    data: { status: 'OFFLINE' },
+  });
+  if (res.count > 0) {
+    getIO()?.emit('printer:status_update', { printerId, status: 'OFFLINE' });
+    logger.info(`[connect-ws] printer ${printerId} marked OFFLINE (socket gone > grace)`);
+  }
+}
+
 // True only for a real MMU (multiple logical slots; eject/M704/M705). Prefer the
 // explicit runtime `mmu` flag the firmware reports in INFO; fall back to the
 // tool_count heuristic for old firmware that didn't send it. Note the fallback

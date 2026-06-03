@@ -26,6 +26,7 @@ import {
   CATALOG_DUMP_PAGE_SIZE,
   nextCommandId,
   getConnectPrinter,
+  markPrinterOffline,
 } from '../services/connectServerService.js';
 import {
   openSession as openPrusaSession,
@@ -35,6 +36,20 @@ import {
 } from '../services/prusaUpstreamService.js';
 
 const printerSockets = new Map(); // printerId -> ws
+
+// Aggressive offline detection: when a printer's live socket closes we mark it
+// OFFLINE after a short grace window (in case of an immediate reconnect), rather
+// than waiting on the slow telemetry-staleness poll. printerId -> timeout.
+const offlineTimers = new Map();
+const OFFLINE_GRACE_MS = 5000;
+
+function cancelOfflineTimer(printerId) {
+  const t = offlineTimers.get(printerId);
+  if (t) {
+    clearTimeout(t);
+    offlineTimers.delete(printerId);
+  }
+}
 
 // Active firmware pushes: printerId -> inline-transfer session. The firmware's
 // inline-download protocol streams a file over this same websocket — see
@@ -387,6 +402,9 @@ export function initConnectWs(httpServer) {
         try { prev.close(); } catch { /* ignore */ }
       }
       printerSockets.set(printerId, ws);
+      // Connected — cancel any pending offline countdown (incoming INFO/telemetry
+      // will refresh the real status within ~1s).
+      cancelOfflineTimer(printerId);
       logger.info(`[connect-ws] printer ${printerId} connected`);
 
       // Tell the printer the current catalog version so it can refresh its on-USB
@@ -420,6 +438,16 @@ export function initConnectWs(httpServer) {
           // Tear down the upstream Prusa proxy + command-id map for this printer.
           closePrusaSession(printerId);
           clearCmds(printerId);
+          // Declare the printer OFFLINE shortly unless it reconnects within the
+          // grace window (cancelled in the connect handler above).
+          cancelOfflineTimer(printerId);
+          offlineTimers.set(printerId, setTimeout(() => {
+            offlineTimers.delete(printerId);
+            if (!hasLiveConnectSocket(printerId)) {
+              markPrinterOffline(printerId).catch((e) =>
+                logger.warn(`[connect-ws] markOffline failed for ${printerId}: ${e.message}`));
+            }
+          }, OFFLINE_GRACE_MS));
         }
         logger.info(`[connect-ws] printer ${printerId} disconnected${isCurrent ? '' : ' (superseded socket)'}`);
       });
