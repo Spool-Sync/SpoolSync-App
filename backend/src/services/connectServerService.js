@@ -950,8 +950,12 @@ export async function queueHome(printerId, axes = null) {
 export async function queueSelectTool(printerId, tool) {
   return queueGcode(printerId, `T${Number(tool)}`);
 }
-export async function queueParkTool(printerId) {
-  return queueGcode(printerId, 'T-1');
+export async function queueParkTool(printerId, parkIndex) {
+  // On the Prusa XL the no-tool / "park all tools" index is the tool count
+  // (EXTRUDERS-1): tools are T0..T(n-1) and T<n> parks them all. (T-1 is invalid —
+  // it parses to 255 and trips the tool-mapping redscreen.)
+  const idx = Number.isInteger(parkIndex) && parkIndex > 0 ? parkIndex : 5;
+  return queueGcode(printerId, `T${idx}`);
 }
 
 // Reconcile spool holders for all connect_server printers that have a known

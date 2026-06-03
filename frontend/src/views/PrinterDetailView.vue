@@ -432,7 +432,7 @@
                     :loading="manualLoading === `tool-${n - 1}`"
                     :disabled="!!manualLoading"
                     @click="manualSelectTool(n - 1)"
-                  >T{{ n - 1 }}</v-btn>
+                  >{{ n }}</v-btn>
                   <v-tooltip location="top" text="Park / drop off the current tool">
                     <template #activator="{ props: tip }">
                       <v-btn
@@ -2219,11 +2219,9 @@ const recordingModeHint = computed(() => ({
   TIMELAPSE: 'Frame every 15 s, compiled to a sped-up video',
   PRINT: 'Full real-time video of the print',
 }[recordingMode.value] ?? ''));
-const recordingModeDetail = computed(() =>
-  recordingMode.value === 'PRINT'
-    ? ''
-    : 'Captures one camera frame every 15 seconds while printing, then compiles them into a sped-up timelapse under Recordings when the print finishes.',
-);
+// Mode explainer text intentionally removed (both PRINT and TIMELAPSE) — the
+// mode labels are self-explanatory; the alert is hidden when this is empty.
+const recordingModeDetail = computed(() => '');
 
 function modeFromConfig(cfg) {
   return cfg?.mode ?? (cfg?.enabled ? 'TIMELAPSE' : 'DISABLED');

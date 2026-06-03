@@ -319,7 +319,7 @@ export async function firmwareTool(req, res, next) {
       return res.status(400).json({ message: 'Tool control requires a toolchanger printer' });
     const action = req.body.action ?? 'select';
     if (action === 'park') {
-      await queueParkTool(printer.printerId);
+      await queueParkTool(printer.printerId, toolCount);
       return res.status(202).json({ queued: true, message: 'Park queued, executes within 30s' });
     }
     if (action === 'select') {
