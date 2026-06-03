@@ -225,6 +225,10 @@ model Printer {
   printerTokenHash   String?       @unique // SHA-256 hex of the printer's callback token
   connectFingerprint String?       @unique // 50-char hex fingerprint from Prusa Connect protocol
   connectMode        String?       @default("local") // "local" | "connect_server"
+  prusaConnectToken  String?       // Prusa Connect device token the backend obtained by brokering
+                                   // registration for the printer. When set, single-connection mode
+                                   // is active: the printer holds only the SpoolSync link and the
+                                   // backend proxies Prusa Connect on its behalf.
   pendingCommand     Json?         // next command to return on telemetry POST, then cleared
   createdAt          DateTime      @default(now())
   updatedAt          DateTime      @updatedAt

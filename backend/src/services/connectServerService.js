@@ -588,6 +588,9 @@ export async function processEvent(printer, body) {
     const firmwareVersion = body.data?.firmware ?? null;
     const serialNumber = body.data?.serial_number ?? null;
     const printerModel = body.data?.printer_model ?? null;
+    // Explicit runtime MMU flag (true only when a real MMU is attached+enabled).
+    // Distinguishes an MMU from a toolchanger (XL: tool_count>1 but mmu=false).
+    const mmu = typeof body.data?.mmu === 'boolean' ? body.data.mmu : null;
 
     const existingDetails = printer.connectionDetails ?? {};
     const updatedDetails = {
@@ -596,12 +599,28 @@ export async function processEvent(printer, body) {
       ...(firmwareVersion !== null ? { firmwareVersion } : {}),
       ...(serialNumber !== null ? { serialNumber } : {}),
       ...(printerModel !== null ? { printerModel } : {}),
+      ...(mmu !== null ? { mmu } : {}),
     };
 
     await prisma.printer.update({
       where: { printerId: printer.printerId },
       data: { connectionDetails: updatedDetails },
     });
+
+    // Single-connection mode: the printer forwards its EXISTING Prusa Connect
+    // token so the backend proxies Prusa transparently (same device + fingerprint,
+    // no re-registration / re-linking). Store it and (re)activate the upstream
+    // proxy when it first arrives or changes. (The /p/register brokering route is
+    // only a fallback for printers never registered to Prusa Connect.)
+    const fwdToken = body.data?.spoolsync_prusa_token ?? null;
+    if (fwdToken && fwdToken !== printer.prusaConnectToken) {
+      await prisma.printer.update({
+        where: { printerId: printer.printerId },
+        data: { prusaConnectToken: fwdToken },
+      });
+      logger.info(`[connect] printer ${printer.printerId} forwarded its Prusa Connect token (transparent proxy active)`);
+      try { upstreamActivator?.(printer.printerId); } catch { /* non-fatal */ }
+    }
 
     // Auto-configure spool holders to match the reported tool/slot count
     // (also collapses any duplicate slotIndexes from earlier races).
@@ -711,6 +730,14 @@ export function registerWsBroadcaster(fn) {
   wsBroadcaster = fn;
 }
 
+// The WS layer registers an "upstream activator" so that when a printer forwards
+// its Prusa Connect token (in INFO), we can immediately (re)start proxying Prusa
+// for it. Registered as a callback to avoid a connectWs <-> this-module import cycle.
+let upstreamActivator = null;
+export function registerUpstreamActivator(fn) {
+  upstreamActivator = fn;
+}
+
 // Build the CATALOG_CHANGED push (current catalog version). The firmware compares
 // it against its on-USB cache and re-downloads in the background if it differs /
 // is stale. Sent to a printer right after it connects so it can catch up on any
@@ -785,6 +812,16 @@ export async function queueFilamentPush(printerId, toolIndex, filamentType, spoo
   return queueCommand(printerId, { command: 'SET_SLOT_FILAMENT', kwargs });
 }
 
+// True only for a real MMU (multiple logical slots; eject/M704/M705). Prefer the
+// explicit runtime `mmu` flag the firmware reports in INFO; fall back to the
+// tool_count heuristic for old firmware that didn't send it. Note the fallback
+// wrongly counts a toolchanger (XL) as MMU — the explicit flag fixes that.
+export function printerIsMmu(printer) {
+  const d = printer?.connectionDetails ?? {};
+  if (typeof d.mmu === 'boolean') return d.mmu;
+  return (d.extruderCount ?? 1) > 1;
+}
+
 // Filament operations — GCode commands queued for connect-mode printers.
 // When filamentType is provided, the gcode includes S"<material>" so the firmware
 // can pre-select the type, auto-preheat, and display what to load in the dialog.
@@ -792,7 +829,7 @@ export async function queueFilamentLoad(printerId, slot = 0, filamentType = null
   // On an MMU, "load" means preload the slot INTO the MMU (to FINDA) — M704 —
   // not push filament all the way to the nozzle (M701). slot/P is 0-based.
   const printer = await getConnectPrinter(printerId);
-  const isMmu = (printer?.connectionDetails?.extruderCount ?? 1) > 1;
+  const isMmu = printerIsMmu(printer);
   if (isMmu) {
     await queueGcode(printerId, `M704 P${slot}`);
     // Track the chosen material for this slot (color unknown — no spool linked).
@@ -817,7 +854,7 @@ export async function queueFilamentUnload(printerId, slot = 0) {
   // MMU: eject the slot from the MMU (mirror of M704 preload). Single-tool:
   // unload from the nozzle (M702).
   const printer = await getConnectPrinter(printerId);
-  const isMmu = (printer?.connectionDetails?.extruderCount ?? 1) > 1;
+  const isMmu = printerIsMmu(printer);
   if (isMmu) {
     return queueGcode(printerId, `M705 P${slot}`);
   }

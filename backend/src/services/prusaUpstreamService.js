@@ -1,0 +1,164 @@
+// prusaUpstreamService.js — Upstream Prusa Connect client (backend half of
+// "single-connection mode").
+//
+// On +193 firmware the printer holds ONE TLS connection (to SpoolSync) because
+// the Core One L heap can't afford two. SpoolSync therefore becomes the printer's
+// sole cloud endpoint and proxies Prusa Connect on its behalf. This module is the
+// per-printer client toward Prusa Connect.
+//
+// Wire protocol mirrors the firmware's own Connect client (prusa-firmware
+// src/connect/connect.cpp + registrator.cpp):
+//   GET  /p/register   Fingerprint            -> "Code" header; poll -> "Token" header
+//   GET  /p/ws         Fingerprint + Token + Sec-WebSocket-Protocol: prusa-connect
+//        printer->server : JSON text frames (telemetry / events / command responses)
+//        server->printer : [type char][8 hex command-id][payload]  ('J' JSON, 'G' g-code)
+//
+// The WEBSOCKET firmware carries telemetry+events over /p/ws (POST /p/telemetry is
+// only the legacy fallback), so the relay is frame-passing both ways — see
+// connectWs.js for the wiring + command-id multiplexing.
+
+import { WebSocket } from 'ws';
+import fetch from 'node-fetch';
+import https from 'node:https';
+import logger from '../middleware/logger.js';
+
+// Registration is served by connect.prusa3d.com; telemetry/ws by the assigned
+// buddy-* host. Both overridable for testing / if the assigned host differs.
+const PRUSA_REGISTER_HOST = process.env.PRUSA_CONNECT_HOST || 'connect.prusa3d.com';
+const PRUSA_DATA_HOST = process.env.PRUSA_CONNECT_DATA_HOST || 'buddy-a.connect.prusa3d.com';
+
+// Prusa Connect uses a PRIVATE CA chain: leaf -> "Buddy Intermediate CA" ->
+// "Prusa Research a.s." root. That root is in no public/Node/OS trust store (the
+// printer trusts it via its embedded firmware bundle), so Node failed with
+// "unable to get local issuer certificate". We PIN the Prusa root (extracted from
+// the firmware's src/connect/tls/certificate.h `ca_cert_der`; verified to validate
+// the live buddy-a chain) and keep full verification ON — the backend->Prusa hop
+// is properly authenticated, no rejectUnauthorized:false.
+const PRUSA_CONNECT_CA = `-----BEGIN CERTIFICATE-----
+MIICGDCCAb+gAwIBAgIUA1jKd/rgTC9gVWnra9CaKeSXO8MwCgYIKoZIzj0EAwIw
+WjELMAkGA1UEBhMCQ1oxDzANBgNVBAcTBlByYWd1ZTEcMBoGA1UEChMTUHJ1c2Eg
+UmVzZWFyY2ggYS5zLjEcMBoGA1UEAxMTUHJ1c2EgUmVzZWFyY2ggYS5zLjAeFw0y
+NDA0MTYwODE2MDNaFw00NDA0MTEwODE2MzNaMFoxCzAJBgNVBAYTAkNaMQ8wDQYD
+VQQHEwZQcmFndWUxHDAaBgNVBAoTE1BydXNhIFJlc2VhcmNoIGEucy4xHDAaBgNV
+BAMTE1BydXNhIFJlc2VhcmNoIGEucy4wWTATBgcqhkjOPQIBBggqhkjOPQMBBwNC
+AARpR4CEa1Kc0IoKURFm5lj9qaIDOTlUdSng1DgZS93jk91NR81D88tGQFs4LFvF
+c0nQbnk7pRVoDOxuf0d9rt2qo2MwYTAOBgNVHQ8BAf8EBAMCAQYwDwYDVR0TAQH/
+BAUwAwEB/zAdBgNVHQ4EFgQU1ER2oLHVVBhfjLD8BL3l7vAoS6QwHwYDVR0jBBgw
+FoAU1ER2oLHVVBhfjLD8BL3l7vAoS6QwCgYIKoZIzj0EAwIDRwAwRAIgFpFZmbIc
+4MXo9zKHIiEFOylUC1Y73JbSbZ3NmbatzDYCICKFEr1++PQhIcxS/b2F+QxSNHMv
+uWio+tgqNif/aDKj
+-----END CERTIFICATE-----`;
+const httpsAgent = new https.Agent({ ca: PRUSA_CONNECT_CA, rejectUnauthorized: true });
+
+const TAG = '[prusa-upstream]';
+
+const sessions = new Map(); // printerId -> { fingerprint, token, ws }
+
+// Per-printer proxy health, surfaced to the UI. state: 'down' | 'connecting' |
+// 'connected' | 'error'.
+const status = new Map(); // printerId -> { state, lastError, since }
+function setStatus(printerId, state, lastError = null) {
+  status.set(printerId, { state, lastError, since: new Date().toISOString() });
+}
+/** Proxy status for a printer (for the UI). Returns 'down' if never started. */
+export function getProxyStatus(printerId) {
+  return status.get(printerId) || { state: 'down', lastError: null, since: null };
+}
+
+/**
+ * Begin Prusa Connect registration using the fingerprint the backend already
+ * stores (Printer.connectFingerprint). Returns the Code the user enters in
+ * Prusa's app; caller then polls pollRegistration() for the Token.
+ */
+export async function startRegistration(fingerprint) {
+  const res = await fetch(`https://${PRUSA_REGISTER_HOST}/p/register`, {
+    method: 'GET',
+    headers: { Fingerprint: fingerprint },
+    agent: httpsAgent,
+  });
+  const code = res.headers.get('code');
+  if (!code) throw new Error(`${TAG} no Code header (status ${res.status})`);
+  logger.info(`${TAG} registration started, code=${code}`);
+  return code;
+}
+
+/** Poll for the Token after the user links the printer in Prusa's app. null => not linked yet. */
+export async function pollRegistration(fingerprint, code) {
+  const res = await fetch(`https://${PRUSA_REGISTER_HOST}/p/register`, {
+    method: 'GET',
+    headers: { Fingerprint: fingerprint, Code: code },
+    agent: httpsAgent,
+  });
+  return res.headers.get('token') || null;
+}
+
+/**
+ * Open the upstream /p/ws channel for a printer. `onPrusaFrame(data)` fires for
+ * every server->printer frame Prusa sends (the caller relays it down to the
+ * printer, remapping command-ids). Replaces any existing session for the printer.
+ */
+export function openSession(printerId, { fingerprint, token, model, version, onPrusaFrame }) {
+  closeSession(printerId);
+  setStatus(printerId, 'connecting');
+  const mask = (s) => (s ? `${String(s).slice(0, 3)}…(${String(s).length})` : '(empty)');
+  logger.info(`${TAG} ${printerId} dialing wss://${PRUSA_DATA_HOST}/p/ws fp=${mask(fingerprint)} token=${mask(token)} ua=${model}/${version}`);
+  const ws = new WebSocket(`wss://${PRUSA_DATA_HOST}/p/ws`, 'prusa-connect', {
+    headers: {
+      Fingerprint: fingerprint,
+      Token: token,
+      // Prusa requires these on every request (firmware httpc.cpp adds them); without
+      // them /p/ws returns 401 "Missing required headers". Use the model+fw the
+      // printer reported in INFO (the exact values its own firmware sends).
+      'User-Agent-Printer': model || 'unknown',
+      'User-Agent-Version': version || 'unknown',
+    },
+    ca: PRUSA_CONNECT_CA,
+    rejectUnauthorized: true,
+  });
+  const s = { fingerprint, token, ws };
+  sessions.set(printerId, s);
+
+  ws.on('open', () => { setStatus(printerId, 'connected'); logger.info(`${TAG} ${printerId} upstream /p/ws open`); });
+  ws.on('message', (data) => {
+    try { onPrusaFrame?.(data); }
+    catch (e) { logger.error(`${TAG} ${printerId} onPrusaFrame: ${e.message}`); }
+  });
+  ws.on('close', () => {
+    if (sessions.get(printerId) === s) sessions.delete(printerId);
+    // Only mark 'down' if we weren't already in 'error' (keep the error visible to the UI).
+    if (getProxyStatus(printerId).state !== 'error') setStatus(printerId, 'down');
+    logger.info(`${TAG} ${printerId} upstream /p/ws closed`);
+  });
+  ws.on('error', (e) => { setStatus(printerId, 'error', e.message); logger.warn(`${TAG} ${printerId} upstream /p/ws error: ${e.message}`); });
+  // Capture the HTTP reason when Prusa rejects the upgrade (e.g. 401) — the body
+  // usually says WHY (invalid token / unknown fingerprint / printer not found).
+  ws.on('unexpected-response', (_req, res) => {
+    let body = '';
+    res.on('data', (c) => { body += c; });
+    res.on('end', () => {
+      const detail = `HTTP ${res.statusCode}: ${body.slice(0, 300)}`;
+      setStatus(printerId, 'error', detail);
+      logger.warn(`${TAG} ${printerId} upstream /p/ws rejected — ${detail}`);
+    });
+  });
+  return s;
+}
+
+/** Send a printer->server frame upstream (telemetry / event / command response). */
+export function sendToPrusa(printerId, data) {
+  const s = sessions.get(printerId);
+  if (!s?.ws || s.ws.readyState !== WebSocket.OPEN) return false;
+  try { s.ws.send(data); return true; }
+  catch (e) { logger.warn(`${TAG} ${printerId} sendToPrusa failed: ${e.message}`); return false; }
+}
+
+export function closeSession(printerId) {
+  const s = sessions.get(printerId);
+  if (s?.ws) { try { s.ws.close(); } catch { /* ignore */ } }
+  sessions.delete(printerId);
+}
+
+export function hasUpstream(printerId) {
+  const s = sessions.get(printerId);
+  return !!(s && s.ws && s.ws.readyState === WebSocket.OPEN);
+}

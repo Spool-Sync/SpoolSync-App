@@ -1,10 +1,20 @@
 import express from "express";
+import { PrismaClient } from "@prisma/client";
 import {
   prusaConnectLogin,
   getPrusaConnectToken,
 } from "../services/prusaConnectAuthService.js";
+import {
+  startRegistration,
+  pollRegistration,
+} from "../services/prusaUpstreamService.js";
+import { ensureUpstreamForPrinter } from "../websocket/connectWs.js";
+import logger from "../middleware/logger.js";
 
 const router = express.Router();
+const prisma = new PrismaClient();
+
+// --- Account-level Prusa Connect web login (browserless JWT, for account data) ---
 
 // POST /api/v1/prusa-connect/login
 router.post("/login", async (req, res) => {
@@ -18,42 +28,56 @@ router.post("/login", async (req, res) => {
 });
 
 // GET /api/v1/prusa-connect/token
-router.get("/token", async (req, res) => {
+router.get("/token", async (_req, res) => {
   const token = await getPrusaConnectToken();
-  if (token) {
-    res.json({ token });
-  } else {
-    res.status(404).json({ error: "No token found" });
-  }
+  if (token) res.json({ token });
+  else res.status(404).json({ error: "No token found" });
 });
 
-export default router;
-import express from "express";
-import {
-  prusaConnectLogin,
-  getPrusaConnectToken,
-} from "../services/prusaConnectAuthService.js";
+// --- Single-connection mode: broker a printer's *device* registration to Prusa ---
+// The printer holds only the SpoolSync link; the backend registers it to Prusa
+// Connect (using the fingerprint we already store) and proxies it from then on.
 
-const router = express.Router();
-
-// POST /api/v1/prusa-connect/login
-router.post("/login", async (req, res) => {
-  const { email, password, otp } = req.body;
+// POST /api/v1/prusa-connect/printers/:printerId/register/start
+// -> { code }  (user types this into Prusa's app/site to link the printer)
+router.post("/printers/:printerId/register/start", async (req, res, next) => {
   try {
-    await prusaConnectLogin({ email, password, otpCb: () => otp });
-    res.json({ success: true });
+    const printer = await prisma.printer.findUnique({ where: { printerId: req.params.printerId } });
+    if (!printer) return res.status(404).json({ error: "Printer not found" });
+    if (!printer.connectFingerprint) {
+      return res.status(409).json({ error: "Printer has no Connect fingerprint yet (it must have connected to SpoolSync first)" });
+    }
+    const code = await startRegistration(printer.connectFingerprint);
+    res.json({ code });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    next(err);
   }
 });
 
-// GET /api/v1/prusa-connect/token
-router.get("/token", async (req, res) => {
-  const token = await getPrusaConnectToken();
-  if (token) {
-    res.json({ token });
-  } else {
-    res.status(404).json({ error: "No token found" });
+// POST /api/v1/prusa-connect/printers/:printerId/register/poll  { code }
+// -> { linked: false }  while pending, or { linked: true } once Prusa returns a
+//    token (which we store and start proxying with).
+router.post("/printers/:printerId/register/poll", async (req, res, next) => {
+  try {
+    const { code } = req.body;
+    if (!code) return res.status(400).json({ error: "code is required" });
+    const printer = await prisma.printer.findUnique({ where: { printerId: req.params.printerId } });
+    if (!printer?.connectFingerprint) return res.status(404).json({ error: "Printer not found / no fingerprint" });
+
+    const token = await pollRegistration(printer.connectFingerprint, code);
+    if (!token) return res.json({ linked: false });
+
+    await prisma.printer.update({
+      where: { printerId: printer.printerId },
+      data: { prusaConnectToken: token },
+    });
+    logger.info(`[prusa-connect] printer ${printer.printerId} registered to Prusa Connect (proxy active)`);
+    // If the printer is currently connected, start proxying immediately;
+    // otherwise it activates on its next /p/ws connect.
+    ensureUpstreamForPrinter(printer.printerId).catch(() => {});
+    res.json({ linked: true });
+  } catch (err) {
+    next(err);
   }
 });
 

@@ -20,8 +20,18 @@ import { getIO } from '../websocket/index.js';
 import logger from '../middleware/logger.js';
 import { PrismaClient } from '@prisma/client';
 import { cacheGet, cacheSet, cacheDel } from '../utils/cache.js';
+import { getProxyStatus } from '../services/prusaUpstreamService.js';
 
 const prisma = new PrismaClient();
+
+// Attach Prusa Connect proxy health for the UI, and NEVER leak the raw
+// prusaConnectToken to clients. `prusaProxy.enabled` = printer is in
+// single-connection/proxy mode; `.state` = down|connecting|connected|error.
+function withProxyStatus(printer) {
+  if (!printer) return printer;
+  const { prusaConnectToken, ...rest } = printer;
+  return { ...rest, prusaProxy: { enabled: !!prusaConnectToken, ...getProxyStatus(printer.printerId) } };
+}
 
 export async function cameraStream(req, res, next) {
   try {
@@ -51,7 +61,7 @@ export async function create(req, res, next) {
 export async function list(req, res, next) {
   try {
     const printers = await printerService.list(req.query);
-    res.json(printers);
+    res.json(printers.map(withProxyStatus));
   } catch (err) {
     next(err);
   }
@@ -60,7 +70,7 @@ export async function list(req, res, next) {
 export async function getOne(req, res, next) {
   try {
     const printer = await printerService.getById(req.params.printerId);
-    res.json(printer);
+    res.json(withProxyStatus(printer));
   } catch (err) {
     next(err);
   }

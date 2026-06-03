@@ -15,6 +15,7 @@ import apiTokenRoutes from "./apiTokens.js";
 import printerCallbackRoutes from "./printerCallbacks.js";
 import webauthnRoutes from "./webauthn.js";
 import logRoutes from "./logs.js";
+import prusaConnectRoutes from "./prusaConnect.js";
 
 const router = Router();
 
@@ -34,5 +35,6 @@ router.use("/api-tokens", apiTokenRoutes);
 router.use("/printer-callbacks", printerCallbackRoutes);
 router.use("/webauthn", webauthnRoutes);
 router.use("/logs", logRoutes);
+router.use("/prusa-connect", prusaConnectRoutes);
 
 export default router;

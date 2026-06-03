@@ -87,6 +87,21 @@
         >
           {{ printer.name }}
         </div>
+        <v-tooltip
+          v-if="printer.prusaProxy?.enabled"
+          location="bottom"
+          :text="prusaProxyTip"
+        >
+          <template #activator="{ props: tip }">
+            <v-icon
+              v-bind="tip"
+              :icon="prusaProxyIcon"
+              :color="prusaProxyColor"
+              size="small"
+              class="mr-1"
+            />
+          </template>
+        </v-tooltip>
         <div class="d-flex ga-1">
           <v-btn
             icon="mdi-sync"
@@ -238,6 +253,28 @@ const authStore = useAuthStore();
 const cameraToken = computed(() => authStore.token);
 const cameraError = ref(false);
 const thumbnailError = ref(false);
+
+// Prusa Connect proxy health (single-connection mode): the backend relays Prusa
+// Connect for this printer. Surfaced as a small cloud badge on the card.
+const prusaProxyState = computed(() => props.printer.prusaProxy?.state || "down");
+const prusaProxyIcon = computed(() => ({
+  connected: "mdi-cloud-check",
+  connecting: "mdi-cloud-sync",
+  error: "mdi-cloud-alert",
+  down: "mdi-cloud-off-outline",
+}[prusaProxyState.value] || "mdi-cloud-off-outline"));
+const prusaProxyColor = computed(() => ({
+  connected: "success",
+  connecting: "warning",
+  error: "error",
+  down: "grey",
+}[prusaProxyState.value] || "grey"));
+const prusaProxyTip = computed(() => {
+  const s = props.printer.prusaProxy;
+  if (!s) return "";
+  const base = `Prusa Connect proxy: ${s.state}`;
+  return s.lastError ? `${base} — ${s.lastError}` : base;
+});
 
 const jobThumbnailUrl = computed(() => {
   if (props.printer.cameraUrl) return null; // camera takes priority

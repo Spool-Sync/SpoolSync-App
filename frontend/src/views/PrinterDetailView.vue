@@ -6,6 +6,17 @@
       <h1 class="text-h5 font-weight-bold ml-1">
         {{ printer?.name ?? "Printer Detail" }}
       </h1>
+      <v-chip
+        v-if="printer?.prusaProxy?.enabled"
+        :color="prusaProxyColor"
+        variant="flat"
+        label
+        class="ml-3"
+      >
+        <v-icon start :icon="prusaProxyIcon" />
+        {{ prusaProxyLabel }}
+        <v-tooltip activator="parent" location="bottom" :text="prusaProxyTip" />
+      </v-chip>
       <v-spacer />
       <template v-if="printer">
         <v-btn
@@ -329,7 +340,7 @@
 
                 <!-- Mode explainer -->
                 <v-alert
-                  v-if="recordingMode !== 'DISABLED'"
+                  v-if="recordingMode !== 'DISABLED' && recordingModeDetail"
                   type="info"
                   variant="tonal"
                   density="compact"
@@ -746,13 +757,13 @@
                     />
                   </template>
                 </v-tooltip>
-                <v-tooltip location="top" text="Eject filament">
+                <v-tooltip location="top" :text="isMmu ? 'Eject filament' : 'Unload filament'">
                   <template #activator="{ props: tip }">
                     <v-btn
                       v-bind="tip"
                       size="x-small"
                       variant="outlined"
-                      icon="mdi-eject"
+                      :icon="isMmu ? 'mdi-eject' : 'mdi-arrow-collapse-up'"
                       :loading="
                         holderFirmwareLoading[holder.spoolHolderId] === 'unload'
                       "
@@ -1843,6 +1854,41 @@ function materialColor(str) {
 }
 
 const printer = ref(null);
+
+// Prusa Connect proxy health (single-connection mode) — prominent header chip.
+// Real MMU (eject) vs single-tool/toolchanger (unload). Prefer the explicit
+// runtime flag the firmware reports; fall back to the tool-count heuristic for
+// old firmware (which wrongly counts a toolchanger like the XL as MMU — corrected
+// once that printer reports the flag).
+const isMmu = computed(() => {
+  const d = printer.value?.connectionDetails ?? {};
+  return typeof d.mmu === "boolean" ? d.mmu : (d.extruderCount ?? 1) > 1;
+});
+
+const prusaProxyState = computed(() => printer.value?.prusaProxy?.state || "down");
+const prusaProxyIcon = computed(() => ({
+  connected: "mdi-cloud-check",
+  connecting: "mdi-cloud-sync",
+  error: "mdi-cloud-alert",
+  down: "mdi-cloud-off-outline",
+}[prusaProxyState.value] || "mdi-cloud-off-outline"));
+const prusaProxyColor = computed(() => ({
+  connected: "success",
+  connecting: "warning",
+  error: "error",
+  down: "grey-darken-1",
+}[prusaProxyState.value] || "grey-darken-1"));
+const prusaProxyLabel = computed(() => ({
+  connected: "Prusa proxy: live",
+  connecting: "Prusa proxy: connecting",
+  error: "Prusa proxy: error",
+  down: "Prusa proxy: down",
+}[prusaProxyState.value] || "Prusa proxy"));
+const prusaProxyTip = computed(() => {
+  const s = printer.value?.prusaProxy;
+  if (!s) return "";
+  return s.lastError ? `${prusaProxyLabel.value} — ${s.lastError}` : prusaProxyLabel.value;
+});
 const loading = ref(true);
 const syncing = ref(false);
 const printJobs = ref([]);
@@ -2006,7 +2052,7 @@ const recordingModeHint = computed(() => ({
 }[recordingMode.value] ?? ''));
 const recordingModeDetail = computed(() =>
   recordingMode.value === 'PRINT'
-    ? 'Records the camera as a full-length video for the entire print. Large files; the recording appears under Recordings when the print finishes.'
+    ? ''
     : 'Captures one camera frame every 15 seconds while printing, then compiles them into a sped-up timelapse under Recordings when the print finishes.',
 );
 

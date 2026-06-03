@@ -20,12 +20,19 @@ import {
   processEvent,
   registerWsCommandSender,
   registerWsBroadcaster,
+  registerUpstreamActivator,
   catalogChangedCommand,
   buildFullCatalogDump,
   CATALOG_DUMP_PAGE_SIZE,
   nextCommandId,
   getConnectPrinter,
 } from '../services/connectServerService.js';
+import {
+  openSession as openPrusaSession,
+  sendToPrusa,
+  hasUpstream,
+  closeSession as closePrusaSession,
+} from '../services/prusaUpstreamService.js';
 
 const printerSockets = new Map(); // printerId -> ws
 
@@ -141,11 +148,100 @@ function serveInlineRange(printerId, start, end) {
   }
 }
 
+// --- Single-connection (Prusa Connect proxy) relay state ----------------------
+// When a printer runs SpoolSync-only firmware (+193) and has been registered to
+// Prusa Connect via the backend (Printer.prusaConnectToken), SpoolSync proxies the
+// Prusa Connect channel. The printer's single /p/ws then carries BOTH SpoolSync's
+// own commands and Prusa's relayed commands, so we track each outgoing
+// command-id's origin to route the printer's responses back to the right place.
+const cmdOrigin = new Map(); // `${printerId}:${id}` -> { origin: 'local'|'prusa', prusaId? }
+
+function recordCmd(printerId, id, info) {
+  cmdOrigin.set(`${printerId}:${id}`, info);
+}
+function takeCmd(printerId, id) {
+  const key = `${printerId}:${id}`;
+  const v = cmdOrigin.get(key);
+  if (v) cmdOrigin.delete(key);
+  return v || null;
+}
+function clearCmds(printerId) {
+  const pfx = `${printerId}:`;
+  for (const k of cmdOrigin.keys()) if (k.startsWith(pfx)) cmdOrigin.delete(k);
+}
+
+// Strip SpoolSync-fork telemetry extensions before forwarding upstream so Prusa
+// Connect only ever sees standard telemetry (these fields are added by the
+// SpoolSync firmware fork in render.cpp and are meaningless to Prusa):
+//   - top-level `catalog_req` (SpoolSync catalog protocol)
+//   - per-slot `present` / `color` / `spool_id` (spoolsync_* slot tracking); the
+//     standard `material`/`temp`/`fan_*` slot fields are kept.
+// Returns a new object; does not mutate the caller's body.
+function stripSpoolSyncMeta(body) {
+  const out = { ...body };
+  delete out.catalog_req;
+  if (out.slot && typeof out.slot === 'object') {
+    const slot = {};
+    for (const [k, v] of Object.entries(out.slot)) {
+      if (v && typeof v === 'object') {
+        const { present, color, spool_id, ...rest } = v;
+        slot[k] = rest;
+      } else {
+        slot[k] = v;
+      }
+    }
+    out.slot = slot;
+  }
+  return out;
+}
+
+// A server->printer frame arrived from Prusa Connect ([type][8 hex prusaId][payload]).
+// Re-frame it with a fresh SpoolSync-side command-id (so it can't collide with our
+// own commands), forward it to the printer, and remember the mapping so the
+// printer's response goes back upstream with Prusa's original id.
+function relayPrusaToPrinter(printerId, data) {
+  const ws = printerSockets.get(printerId);
+  if (!ws || ws.readyState !== ws.OPEN) return;
+  const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
+  if (buf.length < 9) return;
+  const type = String.fromCharCode(buf[0]);
+  const prusaId = parseInt(buf.subarray(1, 9).toString('ascii'), 16);
+  const payload = buf.subarray(9);
+  const id = nextCommandId();
+  recordCmd(printerId, id, { origin: 'prusa', prusaId });
+  try {
+    ws.send(Buffer.concat([Buffer.from(type + hexId(id), 'ascii'), payload]));
+    logger.info(`[connect-ws] ↧ relayed Prusa command to ${printerId} (prusa ${prusaId} → ${id})`);
+  } catch (e) {
+    logger.warn(`[connect-ws] relay to ${printerId} failed: ${e.message}`);
+  }
+}
+
+// Start proxying Prusa Connect for a printer if it's connected and registered.
+// Safe to call repeatedly (no-op if already proxying or not eligible).
+export async function ensureUpstreamForPrinter(printerId) {
+  if (!hasLiveConnectSocket(printerId) || hasUpstream(printerId)) return;
+  const printer = await getConnectPrinter(printerId);
+  if (!printer?.prusaConnectToken || !printer.connectFingerprint) return;
+  openPrusaSession(printerId, {
+    fingerprint: printer.connectFingerprint,
+    token: printer.prusaConnectToken,
+    // Prusa requires User-Agent-Printer/Version headers; use what the printer
+    // reported in INFO (connectionDetails) — the exact values its firmware sends.
+    model: printer.connectionDetails?.printerModel,
+    version: printer.connectionDetails?.firmwareVersion,
+    onPrusaFrame: (frame) => relayPrusaToPrinter(printerId, frame),
+  });
+  logger.info(`[connect-ws] Prusa Connect proxy started for ${printerId}`);
+}
+
 function sendCommandWs(printerId, command) {
   const ws = printerSockets.get(printerId);
   if (!ws || ws.readyState !== ws.OPEN) return false;
   try {
-    ws.send(frameCommand(command, nextCommandId()));
+    const id = nextCommandId();
+    recordCmd(printerId, id, { origin: 'local' });
+    ws.send(frameCommand(command, id));
     logger.info(`[connect-ws] → ${printerId} command ${command.command}${command.kwargs?.gcode ? ' ' + command.kwargs.gcode : ''}`);
     return true;
   } catch (e) {
@@ -227,12 +323,26 @@ async function handleMessage(printerId, raw) {
   const printer = await getConnectPrinter(printerId);
   if (!printer) return;
 
+  const proxying = hasUpstream(printerId); // SpoolSync is proxying Prusa Connect for this printer
+
   if (body.event) {
+    // Route command responses by the origin we recorded when the command was sent.
+    const tracked = body.command_id != null ? takeCmd(printerId, body.command_id) : null;
+    if (tracked?.origin === 'prusa') {
+      // Response to a command Prusa issued — hand it back to Prusa with Prusa's id.
+      sendToPrusa(printerId, JSON.stringify(stripSpoolSyncMeta({ ...body, command_id: tracked.prusaId })));
+      return;
+    }
     logger.info(`[connect-ws] ← ${printerId} event ${body.event}`);
     await processEvent(printer, body);
+    // Spontaneous events (state changes, not a reply to one of our own commands)
+    // also belong upstream so Prusa Connect stays in sync.
+    if (proxying && !tracked) sendToPrusa(printerId, JSON.stringify(stripSpoolSyncMeta(body)));
   } else {
-    // Telemetry. Process it for state, then push any pending/enrichment command.
+    // Telemetry. Process it for state, mirror it to Prusa (stripped of SpoolSync
+    // extensions), then push any pending command.
     const cmd = await processTelemetry(printer, body);
+    if (proxying) sendToPrusa(printerId, JSON.stringify(stripSpoolSyncMeta(body)));
     // A 'dump' catalog request is served by streaming ALL pages back-to-back
     // (much faster than one page per telemetry); ignore the single-page reply.
     if (body.catalog_req?.level === 'dump') {
@@ -285,17 +395,33 @@ export function initConnectWs(httpServer) {
         .then((cmd) => sendCommandWs(printerId, cmd))
         .catch((e) => logger.warn(`[connect-ws] catalog version push failed: ${e.message}`));
 
+      // If this printer is registered to Prusa Connect via us, start proxying.
+      ensureUpstreamForPrinter(printerId).catch((e) =>
+        logger.warn(`[connect-ws] upstream start failed for ${printerId}: ${e.message}`));
+
       ws.on('message', (data) =>
         handleMessage(printerId, data).catch((e) =>
           logger.error(`[connect-ws] message error for ${printerId}: ${e.message}`),
         ),
       );
       ws.on('close', () => {
-        if (printerSockets.get(printerId) === ws) printerSockets.delete(printerId);
+        // On a reconnect the NEW socket registers itself as current and reuses the
+        // existing upstream (ensureUpstreamForPrinter no-ops while hasUpstream is
+        // true). The superseded OLD socket then fires this close handler — if it
+        // tore the upstream down it would kill the live socket's proxy and nothing
+        // would re-open it (telemetry carries no token; only INFO/connect re-arm).
+        // So only tear the upstream down when THIS socket is still the live one.
+        const isCurrent = printerSockets.get(printerId) === ws;
+        if (isCurrent) printerSockets.delete(printerId);
         // A firmware transfer cannot survive a reconnect (the firmware resets
-        // its download state), so fail any in-flight session.
+        // its download state), so fail any in-flight session regardless.
         endInlineSession(printerId, new Error('Printer disconnected'));
-        logger.info(`[connect-ws] printer ${printerId} disconnected`);
+        if (isCurrent) {
+          // Tear down the upstream Prusa proxy + command-id map for this printer.
+          closePrusaSession(printerId);
+          clearCmds(printerId);
+        }
+        logger.info(`[connect-ws] printer ${printerId} disconnected${isCurrent ? '' : ' (superseded socket)'}`);
       });
       ws.on('error', (e) => logger.error(`[connect-ws] socket error ${printerId}: ${e.message}`));
     });
@@ -303,6 +429,7 @@ export function initConnectWs(httpServer) {
 
   registerWsCommandSender(sendCommandWs);
   registerWsBroadcaster(broadcastCommandWs);
+  registerUpstreamActivator(ensureUpstreamForPrinter);
   logger.info('[connect-ws] /p/ws WebSocket server ready');
 }
 
