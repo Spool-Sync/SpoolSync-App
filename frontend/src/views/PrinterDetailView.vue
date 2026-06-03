@@ -536,6 +536,46 @@
               </div>
               <v-progress-linear indeterminate rounded height="3" />
             </v-alert>
+
+            <!-- Live filament-operation dialog: the printer's load/unload wizard,
+                 driveable from here (reflects the printer's real FSM state). -->
+            <v-alert
+              v-if="filamentOp.active"
+              type="warning"
+              variant="tonal"
+              density="compact"
+              border="start"
+              class="mx-3 mb-3"
+            >
+              <div class="text-caption font-weight-bold mb-1">
+                {{ filamentOpPhaseLabel }}
+              </div>
+              <div v-if="filamentOp.buttons.length" class="d-flex flex-wrap ga-1">
+                <v-btn
+                  v-for="btn in filamentOp.buttons"
+                  :key="btn"
+                  size="small"
+                  variant="flat"
+                  :color="dialogBtnColor(btn)"
+                  :loading="dialogBusy === btn"
+                  :disabled="!!dialogBusy"
+                  @click="respondDialog(btn)"
+                >{{ dialogBtnLabel(btn) }}</v-btn>
+              </div>
+              <div v-else class="d-flex align-center ga-2 text-caption text-medium-emphasis">
+                <v-progress-circular indeterminate size="14" width="2" />
+                Working — no action needed
+              </div>
+              <v-alert
+                v-if="dialogError"
+                type="error"
+                variant="tonal"
+                density="compact"
+                class="mt-2 text-caption"
+                closable
+                @click:close="dialogError = null"
+              >{{ dialogError }}</v-alert>
+            </v-alert>
           </v-card>
         </v-col>
       </v-row>
@@ -2158,6 +2198,53 @@ const bedSize = computed(() => {
 });
 const zHeight = ref(0);
 const padTarget = ref(null); // { x, y, left%, top% } of the last clicked point
+
+// Live filament-operation FSM (the printer's load/unload wizard) — reflect its
+// state and let the user answer its prompts from here.
+const filamentOp = computed(() => {
+  const d = printer.value?.currentJobDetails ?? {};
+  return {
+    active: !!d.filamentOpActive,
+    phase: d.filamentOpPhase ?? null,
+    dialogId: d.filamentDialogId ?? null,
+    buttons: Array.isArray(d.filamentOpButtons) ? d.filamentOpButtons : [],
+  };
+});
+const dialogBusy = ref(null);
+const dialogError = ref(null);
+function humanizeToken(s) {
+  return s
+    ? String(s).replace(/[_-]+/g, ' ').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase())
+    : '';
+}
+const filamentOpPhaseLabel = computed(() =>
+  filamentOp.value.phase ? humanizeToken(filamentOp.value.phase) : 'Printer needs your input',
+);
+function dialogBtnLabel(b) {
+  return humanizeToken(b);
+}
+function dialogBtnColor(b) {
+  const k = String(b).toUpperCase();
+  if (['NO', 'CANCEL', 'STOP', 'ABORT', 'UNLOAD', 'RETRY'].includes(k)) return 'error';
+  if (['YES', 'CONTINUE', 'DONE', 'OK', 'NEXT', 'LOAD', 'PURGE', 'PURGE_MORE'].includes(k))
+    return 'primary';
+  return undefined;
+}
+async function respondDialog(button) {
+  if (!filamentOp.value.dialogId) return;
+  dialogBusy.value = button;
+  dialogError.value = null;
+  try {
+    await printerStore.firmwareDialogResponse(printer.value.printerId, {
+      dialogId: filamentOp.value.dialogId,
+      button,
+    });
+  } catch (e) {
+    dialogError.value = e.response?.data?.message || 'Failed to send response to the printer.';
+  } finally {
+    dialogBusy.value = null;
+  }
+}
 
 function manualMoveTo(coords) {
   return runManual('moveto', () =>
