@@ -67,6 +67,12 @@ router.post('/:printerId/filament/unload', requirePermission('printers:edit'), p
 router.post('/:printerId/filament/change', requirePermission('printers:edit'), printerController.firmwareFilamentChange);
 router.post('/:printerId/filament/dialog-response', requirePermission('printers:edit'), printerController.firmwareDialogResponse);
 
+// Manual motion control (jog / home / toolchange) — connect_server printers,
+// rejected (409) while printing
+router.post('/:printerId/move', requirePermission('printers:edit'), printerController.firmwareMove);
+router.post('/:printerId/home', requirePermission('printers:edit'), printerController.firmwareHome);
+router.post('/:printerId/tool', requirePermission('printers:edit'), printerController.firmwareTool);
+
 // LED light show (easter egg)
 router.put('/:printerId/leds', requirePermission('printers:edit'), printerController.setLeds);
 router.delete('/:printerId/leds', requirePermission('printers:edit'), printerController.stopLeds);

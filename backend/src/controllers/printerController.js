@@ -15,6 +15,11 @@ import {
   queueSendFileInfo,
   queueGcode,
   queueCommand,
+  queueMove,
+  queueHome,
+  queueSelectTool,
+  queueParkTool,
+  printerIsMmu,
 } from '../services/connectServerService.js';
 import { getIO } from '../websocket/index.js';
 import logger from '../middleware/logger.js';
@@ -256,6 +261,75 @@ export async function firmwareDialogResponse(req, res, next) {
       return res.status(400).json({ message: 'dialog_id and button are required' });
     await queueCommand(printer.printerId, { command: 'DIALOG_ACTION', kwargs: { dialog_id, button } });
     res.status(202).json({ queued: true });
+  } catch (err) { next(err); }
+}
+
+// ── Manual motion control (jog / home / toolchange) ──────────────────
+// Guard shared by every motion endpoint: must be a connect_server printer and
+// must not be mid-print (PRINTING/PAUSED) — jogging the head then would ruin
+// the job or crash the carriage. Returns the printer when safe, or null after
+// having already sent the appropriate error response.
+async function requireIdleConnectPrinter(req, res) {
+  const printer = await printerService.getById(req.params.printerId);
+  if (printer.connectMode !== 'connect_server') {
+    res.status(400).json({ message: 'Requires connect_server firmware' });
+    return null;
+  }
+  if (printer.status === 'PRINTING' || printer.status === 'PAUSED') {
+    res.status(409).json({ message: 'Printer is busy printing — manual control is disabled' });
+    return null;
+  }
+  return printer;
+}
+
+export async function firmwareMove(req, res, next) {
+  try {
+    const printer = await requireIdleConnectPrinter(req, res);
+    if (!printer) return;
+    const axis = String(req.body.axis ?? '').toUpperCase();
+    const distance = Number(req.body.distance);
+    if (!['X', 'Y', 'Z', 'E'].includes(axis))
+      return res.status(400).json({ message: 'axis must be one of X, Y, Z, E' });
+    if (!Number.isFinite(distance) || distance === 0)
+      return res.status(400).json({ message: 'distance must be a non-zero number' });
+    await queueMove(printer.printerId, axis, distance);
+    res.status(202).json({ queued: true, message: 'Move queued, executes within 30s' });
+  } catch (err) { next(err); }
+}
+
+export async function firmwareHome(req, res, next) {
+  try {
+    const printer = await requireIdleConnectPrinter(req, res);
+    if (!printer) return;
+    const axes = req.body.axes ? String(req.body.axes) : null;
+    await queueHome(printer.printerId, axes);
+    res.status(202).json({ queued: true, message: 'Home queued, executes within 30s' });
+  } catch (err) { next(err); }
+}
+
+export async function firmwareTool(req, res, next) {
+  try {
+    const printer = await requireIdleConnectPrinter(req, res);
+    if (!printer) return;
+    // Tool controls are only meaningful on a toolchanger (multi-tool, not MMU).
+    const d = printer.connectionDetails ?? {};
+    const toolCount = d.extruderCount ?? d.tool_count ?? 1;
+    const isToolchanger = toolCount > 1 && !printerIsMmu(printer);
+    if (!isToolchanger)
+      return res.status(400).json({ message: 'Tool control requires a toolchanger printer' });
+    const action = req.body.action ?? 'select';
+    if (action === 'park') {
+      await queueParkTool(printer.printerId);
+      return res.status(202).json({ queued: true, message: 'Park queued, executes within 30s' });
+    }
+    if (action === 'select') {
+      const tool = Number(req.body.tool);
+      if (!Number.isInteger(tool) || tool < 0 || tool >= toolCount)
+        return res.status(400).json({ message: `tool must be an integer 0..${toolCount - 1}` });
+      await queueSelectTool(printer.printerId, tool);
+      return res.status(202).json({ queued: true, message: 'Tool select queued, executes within 30s' });
+    }
+    return res.status(400).json({ message: "action must be 'select' or 'park'" });
   } catch (err) { next(err); }
 }
 

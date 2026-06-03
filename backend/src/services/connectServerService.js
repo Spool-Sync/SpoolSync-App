@@ -889,6 +889,36 @@ export async function queueSendFileInfo(printerId, path = '/usb') {
   return queueCommand(printerId, { command: 'SEND_FILE_INFO', kwargs: { path } });
 }
 
+// ── Manual motion control (jog / home / toolchange) ──────────────────
+// Per-axis feedrates (mm/min) for relative jog moves. Z is deliberately slow,
+// E slower still so a stray click can't slam the carriage or grind filament.
+const MOVE_FEEDRATE = { X: 3000, Y: 3000, Z: 600, E: 300 };
+
+// Relative jog: wrap a single G0 in G91/G90 so we never disturb absolute
+// positioning. distance may be negative (retract / move toward origin).
+export async function queueMove(printerId, axis, distance) {
+  const ax = String(axis).toUpperCase();
+  const feed = MOVE_FEEDRATE[ax] ?? 600;
+  const dist = Number(distance);
+  const gcode = `G91\nG0 ${ax}${dist} F${feed}\nG90`;
+  return queueGcode(printerId, gcode);
+}
+
+// Home all axes (G28) or a specific subset, e.g. queueHome(id, 'Z') → "G28 Z".
+export async function queueHome(printerId, axes = null) {
+  const suffix = axes ? ` ${String(axes).toUpperCase().replace(/[^XYZ]/g, '')}` : '';
+  return queueGcode(printerId, `G28${suffix}`);
+}
+
+// Toolchanger tool select: T<n> picks up tool n. Park/drop-off uses T-1, the
+// Prusa XL / Buddy convention for "no tool / park current head in the dock".
+export async function queueSelectTool(printerId, tool) {
+  return queueGcode(printerId, `T${Number(tool)}`);
+}
+export async function queueParkTool(printerId) {
+  return queueGcode(printerId, 'T-1');
+}
+
 // Reconcile spool holders for all connect_server printers that have a known
 // extruderCount in connectionDetails but the wrong number of holders.
 // Called on WebSocket client connect so the UI is always up-to-date.

@@ -350,6 +350,115 @@
                   {{ recordingModeDetail }}
                 </v-alert>
               </template>
+
+              <!-- Manual control — connect_server printers, only while idle (not printing) -->
+              <template v-if="showManualControl">
+                <v-divider class="my-3" />
+                <div class="text-caption text-medium-emphasis text-uppercase font-weight-bold mb-2 letter-spacing-wide">
+                  Manual Control
+                </div>
+
+                <!-- Axis jog: one row per axis, distance buttons left (−) to right (+) -->
+                <div class="d-flex flex-column ga-1 mb-2">
+                  <div
+                    v-for="axis in ['X', 'Y', 'Z']"
+                    :key="axis"
+                    class="d-flex align-center ga-1"
+                  >
+                    <div class="text-body-2 font-weight-medium" style="width: 16px">{{ axis }}</div>
+                    <v-btn
+                      v-for="step in [-50, -10, -1, 1, 10, 50]"
+                      :key="step"
+                      size="x-small"
+                      variant="outlined"
+                      :loading="manualLoading === `move-${axis}-${step}`"
+                      :disabled="!!manualLoading"
+                      @click="manualMove(axis, step)"
+                    >{{ step > 0 ? '+' : '' }}{{ step }}</v-btn>
+                  </div>
+                </div>
+
+                <!-- Home + (optional) extrude/retract -->
+                <div class="d-flex flex-wrap align-center ga-1 mb-1">
+                  <v-tooltip location="top" text="Home all axes (G28)">
+                    <template #activator="{ props: tip }">
+                      <v-btn
+                        v-bind="tip"
+                        size="x-small"
+                        variant="outlined"
+                        prepend-icon="mdi-home"
+                        :loading="manualLoading === 'home'"
+                        :disabled="!!manualLoading"
+                        @click="manualHome()"
+                      >Home</v-btn>
+                    </template>
+                  </v-tooltip>
+                  <v-tooltip location="top" text="Retract 5 mm">
+                    <template #activator="{ props: tip }">
+                      <v-btn
+                        v-bind="tip"
+                        size="x-small"
+                        variant="outlined"
+                        icon="mdi-arrow-collapse-up"
+                        :loading="manualLoading === 'move-E--5'"
+                        :disabled="!!manualLoading"
+                        @click="manualMove('E', -5)"
+                      />
+                    </template>
+                  </v-tooltip>
+                  <v-tooltip location="top" text="Extrude 5 mm">
+                    <template #activator="{ props: tip }">
+                      <v-btn
+                        v-bind="tip"
+                        size="x-small"
+                        variant="outlined"
+                        icon="mdi-arrow-collapse-down"
+                        :loading="manualLoading === 'move-E-5'"
+                        :disabled="!!manualLoading"
+                        @click="manualMove('E', 5)"
+                      />
+                    </template>
+                  </v-tooltip>
+                </div>
+
+                <!-- Toolchanger: pick up / park a tool (XL etc. — not for MMU) -->
+                <div v-if="isToolchanger" class="d-flex flex-wrap align-center ga-1 mt-1">
+                  <div class="text-caption text-medium-emphasis mr-1">Tool</div>
+                  <v-btn
+                    v-for="n in toolCount"
+                    :key="n"
+                    size="x-small"
+                    variant="outlined"
+                    :loading="manualLoading === `tool-${n - 1}`"
+                    :disabled="!!manualLoading"
+                    @click="manualSelectTool(n - 1)"
+                  >T{{ n - 1 }}</v-btn>
+                  <v-tooltip location="top" text="Park / drop off the current tool">
+                    <template #activator="{ props: tip }">
+                      <v-btn
+                        v-bind="tip"
+                        size="x-small"
+                        variant="outlined"
+                        prepend-icon="mdi-arrow-down-bold-box-outline"
+                        :loading="manualLoading === 'park'"
+                        :disabled="!!manualLoading"
+                        @click="manualPark()"
+                      >Park</v-btn>
+                    </template>
+                  </v-tooltip>
+                </div>
+
+                <!-- Manual control error -->
+                <v-alert
+                  v-if="manualError"
+                  type="error"
+                  variant="tonal"
+                  density="compact"
+                  class="mt-2 text-caption"
+                  closable
+                  @click:close="manualError = null"
+                >{{ manualError }}</v-alert>
+              </template>
             </v-card-text>
 
             <!-- Reload progress banner -->
@@ -1963,6 +2072,66 @@ const hasDirectFilamentControl = computed(() =>
 const hasFilamentReload = computed(() =>
   printer.value?.features?.includes('filament_reload') || printer.value?.connectMode === 'connect_server',
 );
+
+// ── Manual control (jog / home / toolchange) ──────────────────────────
+// Only for connect_server printers, and only while idle — hidden during a
+// print (PRINTING/PAUSED) so the carriage can't be jogged mid-job.
+const showManualControl = computed(
+  () =>
+    printer.value?.connectMode === 'connect_server' &&
+    !['PRINTING', 'PAUSED', 'OFFLINE'].includes(printer.value?.status),
+);
+
+// Number of tools/extruders reported by the firmware.
+const toolCount = computed(() => {
+  const d = printer.value?.connectionDetails ?? {};
+  return d.extruderCount ?? d.tool_count ?? 1;
+});
+
+// (isMmu is defined once above, near the proxy-state computeds.)
+
+// A toolchanger (e.g. XL) has multiple tools but is NOT an MMU — only those get
+// tool pick-up / park controls. A real MMU must not.
+const isToolchanger = computed(
+  () => toolCount.value > 1 && !isMmu.value,
+);
+
+const manualLoading = ref(null); // key of the in-flight action, or null
+const manualError = ref(null);
+
+async function runManual(key, fn) {
+  manualLoading.value = key;
+  manualError.value = null;
+  try {
+    await fn();
+  } catch (err) {
+    manualError.value =
+      err.response?.data?.message || 'Manual control command failed.';
+  } finally {
+    manualLoading.value = null;
+  }
+}
+
+function manualMove(axis, distance) {
+  return runManual(`move-${axis}-${distance}`, () =>
+    printerStore.firmwareMove(printer.value.printerId, { axis, distance }),
+  );
+}
+function manualHome() {
+  return runManual('home', () =>
+    printerStore.firmwareHome(printer.value.printerId),
+  );
+}
+function manualSelectTool(tool) {
+  return runManual(`tool-${tool}`, () =>
+    printerStore.firmwareSelectTool(printer.value.printerId, tool),
+  );
+}
+function manualPark() {
+  return runManual('park', () =>
+    printerStore.firmwarePark(printer.value.printerId),
+  );
+}
 
 // ── Firmware over-the-air update (connect_server printers) ──────────────────
 const isConnectServer = computed(() => printer.value?.connectMode === 'connect_server');
