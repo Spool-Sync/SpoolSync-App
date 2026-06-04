@@ -370,11 +370,6 @@ async function handleMessage(printerId, raw) {
     // momentarily down, so a fresh frame is ready the instant it reconnects).
     const upstreamFrame = JSON.stringify(stripSpoolSyncMeta(body));
     lastUpstreamFrame.set(printerId, upstreamFrame);
-    // DIAG (temporary): the exact stripped frame we'd mirror for the XL — Prusa
-    // closes 1000 right after receiving it, so inspect it for an offending field.
-    if (printerId === '1d33b289-ce80-430a-abe8-47ef3909f53e') {
-      logger.info(`[diag] XL upstream frame: ${upstreamFrame}`);
-    }
     if (proxying) sendToPrusa(printerId, upstreamFrame);
     // A 'dump' catalog request is served by streaming ALL pages back-to-back
     // (much faster than one page per telemetry); ignore the single-page reply.
