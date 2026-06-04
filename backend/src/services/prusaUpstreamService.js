@@ -202,10 +202,6 @@ export function openSession(printerId, opts, _attempts = 0) {
 export function sendToPrusa(printerId, data) {
   const s = sessions.get(printerId);
   if (!s?.ws || s.ws.readyState !== WebSocket.OPEN) return false;
-  // DIAG (temporary): full frame we send the XL — Prusa closes right after this.
-  if (printerId === '1d33b289-ce80-430a-abe8-47ef3909f53e') {
-    try { logger.info(`${TAG} ${printerId} →Prusa-FULL ${String(data)}`); } catch { /* ignore */ }
-  }
   try { s.ws.send(data); s.lastSentAt = Date.now(); return true; }
   catch (e) { logger.warn(`${TAG} ${printerId} sendToPrusa failed: ${e.message}`); return false; }
 }
