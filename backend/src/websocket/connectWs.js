@@ -37,6 +37,13 @@ import {
 
 const printerSockets = new Map(); // printerId -> ws
 
+// Last telemetry frame (already stripped for Prusa) per printer. Used as the
+// upstream keepalive payload: Prusa drops a silent /p/ws within ~1-2s, but the
+// printer's telemetry doesn't always land inside the upstream's open window
+// (esp. a toolchanger like the XL), so the upstream re-sends this on open and
+// every ~1s of silence to keep the connection alive — like a real printer.
+const lastUpstreamFrame = new Map(); // printerId -> stripped JSON string
+
 // Aggressive offline detection: when a printer's live socket closes we mark it
 // OFFLINE after a short grace window (in case of an immediate reconnect), rather
 // than waiting on the slow telemetry-staleness poll. printerId -> timeout.
@@ -246,6 +253,8 @@ export async function ensureUpstreamForPrinter(printerId) {
     model: printer.connectionDetails?.printerModel,
     version: printer.connectionDetails?.firmwareVersion,
     onPrusaFrame: (frame) => relayPrusaToPrinter(printerId, frame),
+    // Keepalive payload getter — the last telemetry we'd mirror (see lastUpstreamFrame).
+    keepalive: () => lastUpstreamFrame.get(printerId),
   });
   logger.info(`[connect-ws] Prusa Connect proxy started for ${printerId}`);
 }
@@ -357,7 +366,11 @@ async function handleMessage(printerId, raw) {
     // Telemetry. Process it for state, mirror it to Prusa (stripped of SpoolSync
     // extensions), then push any pending command.
     const cmd = await processTelemetry(printer, body);
-    if (proxying) sendToPrusa(printerId, JSON.stringify(stripSpoolSyncMeta(body)));
+    // Cache the stripped frame as the keepalive payload (even when the upstream is
+    // momentarily down, so a fresh frame is ready the instant it reconnects).
+    const upstreamFrame = JSON.stringify(stripSpoolSyncMeta(body));
+    lastUpstreamFrame.set(printerId, upstreamFrame);
+    if (proxying) sendToPrusa(printerId, upstreamFrame);
     // A 'dump' catalog request is served by streaming ALL pages back-to-back
     // (much faster than one page per telemetry); ignore the single-page reply.
     if (body.catalog_req?.level === 'dump') {

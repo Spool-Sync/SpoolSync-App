@@ -146,14 +146,31 @@ export function openSession(printerId, opts, _attempts = 0) {
   const s = { fingerprint, token, ws, opts, attempts: _attempts, openedAt: null, deliberate: false };
   sessions.set(printerId, s);
 
-  ws.on('open', () => { s.openedAt = Date.now(); setStatus(printerId, 'connected'); logger.info(`${TAG} ${printerId} upstream /p/ws open`); });
+  ws.on('open', () => {
+    s.openedAt = Date.now();
+    setStatus(printerId, 'connected');
+    logger.info(`${TAG} ${printerId} upstream /p/ws open`);
+    // Keepalive: Prusa drops a silent /p/ws within ~1-2s, and the printer's
+    // telemetry doesn't always land inside our open window — so send a frame
+    // immediately and resend the last telemetry after ~1s of silence. Real
+    // sends (sendToPrusa) update s.lastSentAt so this only fills the gaps.
+    const sendKeepalive = () => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      const frame = opts.keepalive?.();
+      if (frame) { try { ws.send(frame); s.lastSentAt = Date.now(); } catch { /* ignore */ } }
+    };
+    sendKeepalive();
+    s.keepaliveTimer = setInterval(() => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      if (!s.lastSentAt || Date.now() - s.lastSentAt >= 1000) sendKeepalive();
+    }, 1000);
+  });
   ws.on('message', (data) => {
-    // DIAG (temporary): what Prusa sends us on the upstream before a 1000 close.
-    try { logger.info(`${TAG} ${printerId} ←Prusa ${Buffer.from(data).toString('utf8').slice(0, 220)}`); } catch { /* ignore */ }
     try { onPrusaFrame?.(data); }
     catch (e) { logger.error(`${TAG} ${printerId} onPrusaFrame: ${e.message}`); }
   });
   ws.on('close', (code, reason) => {
+    if (s.keepaliveTimer) { clearInterval(s.keepaliveTimer); s.keepaliveTimer = null; }
     const wasCurrent = sessions.get(printerId) === s;
     if (wasCurrent) sessions.delete(printerId);
     // Only mark 'down' if we weren't already in 'error' (keep the error visible to the UI)
@@ -185,10 +202,7 @@ export function openSession(printerId, opts, _attempts = 0) {
 export function sendToPrusa(printerId, data) {
   const s = sessions.get(printerId);
   if (!s?.ws || s.ws.readyState !== WebSocket.OPEN) return false;
-  // DIAG (temporary): exactly what we mirror upstream (the user's "telemetry Prusa
-  // doesn't expect" hypothesis — inspect the stripped frame for offending fields).
-  try { logger.info(`${TAG} ${printerId} →Prusa ${String(data).slice(0, 300)}`); } catch { /* ignore */ }
-  try { s.ws.send(data); return true; }
+  try { s.ws.send(data); s.lastSentAt = Date.now(); return true; }
   catch (e) { logger.warn(`${TAG} ${printerId} sendToPrusa failed: ${e.message}`); return false; }
 }
 
