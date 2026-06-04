@@ -148,6 +148,8 @@ export function openSession(printerId, opts, _attempts = 0) {
 
   ws.on('open', () => { s.openedAt = Date.now(); setStatus(printerId, 'connected'); logger.info(`${TAG} ${printerId} upstream /p/ws open`); });
   ws.on('message', (data) => {
+    // DIAG (temporary): what Prusa sends us on the upstream before a 1000 close.
+    try { logger.info(`${TAG} ${printerId} ←Prusa ${Buffer.from(data).toString('utf8').slice(0, 220)}`); } catch { /* ignore */ }
     try { onPrusaFrame?.(data); }
     catch (e) { logger.error(`${TAG} ${printerId} onPrusaFrame: ${e.message}`); }
   });
@@ -183,6 +185,9 @@ export function openSession(printerId, opts, _attempts = 0) {
 export function sendToPrusa(printerId, data) {
   const s = sessions.get(printerId);
   if (!s?.ws || s.ws.readyState !== WebSocket.OPEN) return false;
+  // DIAG (temporary): exactly what we mirror upstream (the user's "telemetry Prusa
+  // doesn't expect" hypothesis — inspect the stripped frame for offending fields).
+  try { logger.info(`${TAG} ${printerId} →Prusa ${String(data).slice(0, 300)}`); } catch { /* ignore */ }
   try { s.ws.send(data); return true; }
   catch (e) { logger.warn(`${TAG} ${printerId} sendToPrusa failed: ${e.message}`); return false; }
 }
