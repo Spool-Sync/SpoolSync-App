@@ -52,7 +52,33 @@ const httpsAgent = new https.Agent({ ca: PRUSA_CONNECT_CA, rejectUnauthorized: t
 
 const TAG = '[prusa-upstream]';
 
-const sessions = new Map(); // printerId -> { fingerprint, token, ws }
+const sessions = new Map(); // printerId -> { fingerprint, token, ws, opts, attempts, openedAt, deliberate }
+
+// Auto-reconnect: Prusa (or the network) can drop the upstream /p/ws while the
+// printer's SpoolSync link stays up — without a re-dial the printer then shows
+// OFFLINE in Prusa Connect forever (nothing re-arms it: ensureUpstream only fires
+// on the printer's own connect/INFO). So re-dial on an UNEXPECTED close, with
+// exponential backoff. A deliberate closeSession() (printer left SpoolSync) does NOT reconnect.
+const reconnectTimers = new Map(); // printerId -> timeout
+const RECONNECT_BASE_MS = 3000;
+const RECONNECT_MAX_MS = 60000;
+function clearReconnect(printerId) {
+  const t = reconnectTimers.get(printerId);
+  if (t) { clearTimeout(t); reconnectTimers.delete(printerId); }
+}
+function scheduleReconnect(printerId, s) {
+  clearReconnect(printerId);
+  // Reset backoff if the session had been up a while (a healthy connection that
+  // dropped), otherwise escalate (Prusa keeps rejecting / flapping).
+  const lasted = s.openedAt ? Date.now() - s.openedAt : 0;
+  const attempts = lasted > 30000 ? 0 : s.attempts + 1;
+  const delay = Math.min(RECONNECT_BASE_MS * 2 ** Math.min(attempts, 5), RECONNECT_MAX_MS);
+  logger.info(`${TAG} ${printerId} upstream reconnect in ${Math.round(delay / 1000)}s (attempt ${attempts + 1})`);
+  reconnectTimers.set(printerId, setTimeout(() => {
+    reconnectTimers.delete(printerId);
+    openSession(printerId, s.opts, attempts);
+  }, delay));
+}
 
 // Per-printer proxy health, surfaced to the UI. state: 'down' | 'connecting' |
 // 'connected' | 'error'.
@@ -97,8 +123,10 @@ export async function pollRegistration(fingerprint, code) {
  * every server->printer frame Prusa sends (the caller relays it down to the
  * printer, remapping command-ids). Replaces any existing session for the printer.
  */
-export function openSession(printerId, { fingerprint, token, model, version, onPrusaFrame }) {
-  closeSession(printerId);
+export function openSession(printerId, opts, _attempts = 0) {
+  const { fingerprint, token, model, version, onPrusaFrame } = opts;
+  closeSession(printerId); // deliberately drop any existing session (no reconnect for it)
+  clearReconnect(printerId);
   setStatus(printerId, 'connecting');
   const mask = (s) => (s ? `${String(s).slice(0, 3)}…(${String(s).length})` : '(empty)');
   logger.info(`${TAG} ${printerId} dialing wss://${PRUSA_DATA_HOST}/p/ws fp=${mask(fingerprint)} token=${mask(token)} ua=${model}/${version}`);
@@ -115,19 +143,24 @@ export function openSession(printerId, { fingerprint, token, model, version, onP
     ca: PRUSA_CONNECT_CA,
     rejectUnauthorized: true,
   });
-  const s = { fingerprint, token, ws };
+  const s = { fingerprint, token, ws, opts, attempts: _attempts, openedAt: null, deliberate: false };
   sessions.set(printerId, s);
 
-  ws.on('open', () => { setStatus(printerId, 'connected'); logger.info(`${TAG} ${printerId} upstream /p/ws open`); });
+  ws.on('open', () => { s.openedAt = Date.now(); setStatus(printerId, 'connected'); logger.info(`${TAG} ${printerId} upstream /p/ws open`); });
   ws.on('message', (data) => {
     try { onPrusaFrame?.(data); }
     catch (e) { logger.error(`${TAG} ${printerId} onPrusaFrame: ${e.message}`); }
   });
   ws.on('close', () => {
-    if (sessions.get(printerId) === s) sessions.delete(printerId);
-    // Only mark 'down' if we weren't already in 'error' (keep the error visible to the UI).
-    if (getProxyStatus(printerId).state !== 'error') setStatus(printerId, 'down');
+    const wasCurrent = sessions.get(printerId) === s;
+    if (wasCurrent) sessions.delete(printerId);
+    // Only mark 'down' if we weren't already in 'error' (keep the error visible to the UI)
+    // and this is still the live session (not one already superseded by a re-open).
+    if (wasCurrent && getProxyStatus(printerId).state !== 'error') setStatus(printerId, 'down');
     logger.info(`${TAG} ${printerId} upstream /p/ws closed`);
+    // Unexpected drop while the printer is still proxied → re-dial (backoff). A
+    // deliberate closeSession (printer left SpoolSync) sets s.deliberate to skip this.
+    if (wasCurrent && !s.deliberate) scheduleReconnect(printerId, s);
   });
   ws.on('error', (e) => { setStatus(printerId, 'error', e.message); logger.warn(`${TAG} ${printerId} upstream /p/ws error: ${e.message}`); });
   // Capture the HTTP reason when Prusa rejects the upgrade (e.g. 401) — the body
@@ -153,8 +186,12 @@ export function sendToPrusa(printerId, data) {
 }
 
 export function closeSession(printerId) {
+  clearReconnect(printerId);
   const s = sessions.get(printerId);
-  if (s?.ws) { try { s.ws.close(); } catch { /* ignore */ } }
+  if (s) {
+    s.deliberate = true; // suppress auto-reconnect in the ws 'close' handler
+    if (s.ws) { try { s.ws.close(); } catch { /* ignore */ } }
+  }
   sessions.delete(printerId);
 }
 
