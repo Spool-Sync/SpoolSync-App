@@ -151,13 +151,15 @@ export function openSession(printerId, opts, _attempts = 0) {
     try { onPrusaFrame?.(data); }
     catch (e) { logger.error(`${TAG} ${printerId} onPrusaFrame: ${e.message}`); }
   });
-  ws.on('close', () => {
+  ws.on('close', (code, reason) => {
     const wasCurrent = sessions.get(printerId) === s;
     if (wasCurrent) sessions.delete(printerId);
     // Only mark 'down' if we weren't already in 'error' (keep the error visible to the UI)
     // and this is still the live session (not one already superseded by a re-open).
     if (wasCurrent && getProxyStatus(printerId).state !== 'error') setStatus(printerId, 'down');
-    logger.info(`${TAG} ${printerId} upstream /p/ws closed`);
+    const heldMs = s.openedAt ? Date.now() - s.openedAt : null;
+    const reasonStr = reason ? Buffer.from(reason).toString('utf8').slice(0, 200) : '';
+    logger.info(`${TAG} ${printerId} upstream /p/ws closed code=${code} reason="${reasonStr}" heldMs=${heldMs}`);
     // Unexpected drop while the printer is still proxied → re-dial (backoff). A
     // deliberate closeSession (printer left SpoolSync) sets s.deliberate to skip this.
     if (wasCurrent && !s.deliberate) scheduleReconnect(printerId, s);
