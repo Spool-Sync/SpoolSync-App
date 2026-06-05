@@ -26,6 +26,10 @@ import logger from '../middleware/logger.js';
 // buddy-* host. Both overridable for testing / if the assigned host differs.
 const PRUSA_REGISTER_HOST = process.env.PRUSA_CONNECT_HOST || 'connect.prusa3d.com';
 const PRUSA_DATA_HOST = process.env.PRUSA_CONNECT_DATA_HOST || 'buddy-a.connect.prusa3d.com';
+// Host that serves encrypted print-file blobs at /f/{iv}/raw. Defaults to the data
+// host; override if Prusa serves files from a separate CDN. (Verify against a real
+// download — this is the one piece of the download bridge built on assumption.)
+const PRUSA_FILE_HOST = process.env.PRUSA_CONNECT_FILE_HOST || process.env.PRUSA_CONNECT_DATA_HOST || 'buddy-a.connect.prusa3d.com';
 
 // Prusa Connect uses a PRIVATE CA chain: leaf -> "Buddy Intermediate CA" ->
 // "Prusa Research a.s." root. That root is in no public/Node/OS trust store (the
@@ -219,4 +223,47 @@ export function closeSession(printerId) {
 export function hasUpstream(printerId) {
   const s = sessions.get(printerId);
   return !!(s && s.ws && s.ws.readyState === WebSocket.OPEN);
+}
+
+// Transparent reverse-proxy for the printer's ENCRYPTED print-file download.
+// In single-connection mode the printer fetches files from its configured host
+// (= SpoolSync) at `GET /f/{iv}/raw`; we forward that to Prusa with the printer's
+// own credentials + Range and stream the (still-encrypted) bytes straight back.
+// The printer decrypts with the key/iv it received in START_ENCRYPTED_DOWNLOAD,
+// so we never touch the plaintext. Used for both Prusa-initiated prints and
+// Prusa→printer file uploads (both are encrypted downloads to the printer).
+export async function proxyPrusaFile(iv, req, res) {
+  const fingerprint = req.get('Fingerprint');
+  const token = req.get('Token');
+  if (!fingerprint || !token) {
+    res.status(401).end();
+    return;
+  }
+  const headers = {
+    Fingerprint: fingerprint,
+    Token: token,
+    'User-Agent-Printer': req.get('User-Agent-Printer') || 'unknown',
+    'User-Agent-Version': req.get('User-Agent-Version') || 'unknown',
+  };
+  if (req.get('Range')) headers.Range = req.get('Range');
+  if (req.get('Content-Encryption-Mode')) headers['Content-Encryption-Mode'] = req.get('Content-Encryption-Mode');
+  const url = `https://${PRUSA_FILE_HOST}/f/${encodeURIComponent(iv)}/raw`;
+  try {
+    const upstream = await fetch(url, { method: 'GET', headers, agent: httpsAgent });
+    res.status(upstream.status);
+    for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'content-encryption-mode']) {
+      const v = upstream.headers.get(h);
+      if (v) res.set(h, v);
+    }
+    logger.info(`${TAG} file proxy ${iv} → Prusa ${upstream.status} (range=${headers.Range || 'full'})`);
+    if (!upstream.body) {
+      res.end();
+      return;
+    }
+    upstream.body.on('error', () => { try { res.destroy(); } catch { /* ignore */ } });
+    upstream.body.pipe(res);
+  } catch (e) {
+    logger.warn(`${TAG} file proxy ${iv} failed: ${e.message}`);
+    if (!res.headersSent) res.status(502).end();
+  }
 }

@@ -8,6 +8,7 @@ import { configurePassport } from './middleware/auth.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import apiRoutes from './routes/index.js';
 import connectRouter from './routes/connect.js';
+import fileProxyRouter from './routes/fileProxy.js';
 
 const app = express();
 
@@ -26,6 +27,8 @@ app.use(passport.initialize());
 
 app.use('/api/v1', apiRoutes);
 app.use('/p', connectRouter);
+// Encrypted print-file download proxy (printer fetches /f/{iv}/raw from us).
+app.use('/f', fileProxyRouter);
 
 app.get('/health', (_req, res) => res.json({ status: 'ok' }));
 app.get('/api/version', (_req, res) => res.json({ version: process.env.APP_VERSION || 'dev' }));
