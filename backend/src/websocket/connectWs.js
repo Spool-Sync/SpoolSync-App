@@ -217,7 +217,44 @@ function stripSpoolSyncMeta(body) {
   return out;
 }
 
-// A server->printer frame arrived from Prusa Connect ([type][8 hex prusaId][payload]).
+// A frame arrived from Prusa over the upstream /p/ws. It is either:
+//  - a transfer chunk ('T'[8 hex file_id][bytes]) — part of a file download Prusa
+//    is serving to the printer: relay it VERBATIM (the id is the printer's own
+//    file_id and must NOT be remapped), or
+//  - a command ('J'/'G'[8 hex prusaId][payload]): remap + relay (see relayPrusaToPrinter).
+function handlePrusaFrame(printerId, data) {
+  const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
+  if (buf.length < 1) return;
+  if (String.fromCharCode(buf[0]) === 'T') {
+    const ws = printerSockets.get(printerId);
+    if (ws && ws.readyState === ws.OPEN) {
+      try { ws.send(buf); } catch (e) { logger.warn(`[connect-ws] T-frame relay to ${printerId} failed: ${e.message}`); }
+    }
+    return;
+  }
+  relayPrusaToPrinter(printerId, buf);
+}
+
+// Is this Prusa command a firmware update? We must NOT flash stock Prusa firmware
+// over the SpoolSync fork — detect a .bbf download and intercept it instead.
+function isPrusaFirmwareUpdate(payload) {
+  let cmd;
+  try { cmd = JSON.parse(payload.toString('utf8')); } catch { return false; }
+  const name = cmd?.command;
+  const path = cmd?.kwargs?.path || cmd?.kwargs?.destination || '';
+  const isDownload = name === 'START_INLINE_DOWNLOAD' || name === 'START_CONNECT_DOWNLOAD'
+    || name === 'START_ENCRYPTED_DOWNLOAD';
+  return isDownload && /\.bbf$/i.test(String(path));
+}
+
+// Pretend the firmware update succeeded — to Prusa — without touching the printer.
+function fakeFirmwareUpdateAck(printerId, prusaId) {
+  logger.info(`[connect-ws] intercepted Prusa firmware update for ${printerId} (cmd ${prusaId}) — faking success, NOT relaying to printer`);
+  sendToPrusa(printerId, JSON.stringify({ event: 'ACCEPTED', command_id: prusaId }));
+  sendToPrusa(printerId, JSON.stringify({ event: 'FINISHED', command_id: prusaId }));
+}
+
+// A server->printer command arrived from Prusa Connect ([type][8 hex prusaId][payload]).
 // Re-frame it with a fresh SpoolSync-side command-id (so it can't collide with our
 // own commands), forward it to the printer, and remember the mapping so the
 // printer's response goes back upstream with Prusa's original id.
@@ -229,6 +266,11 @@ function relayPrusaToPrinter(printerId, data) {
   const type = String.fromCharCode(buf[0]);
   const prusaId = parseInt(buf.subarray(1, 9).toString('ascii'), 16);
   const payload = buf.subarray(9);
+  // Firmware updates from Prusa are swallowed here (acked upstream, never sent down).
+  if (type === 'J' && isPrusaFirmwareUpdate(payload)) {
+    fakeFirmwareUpdateAck(printerId, prusaId);
+    return;
+  }
   const id = nextCommandId();
   recordCmd(printerId, id, { origin: 'prusa', prusaId });
   try {
@@ -252,7 +294,7 @@ export async function ensureUpstreamForPrinter(printerId) {
     // reported in INFO (connectionDetails) — the exact values its firmware sends.
     model: printer.connectionDetails?.printerModel,
     version: printer.connectionDetails?.firmwareVersion,
-    onPrusaFrame: (frame) => relayPrusaToPrinter(printerId, frame),
+    onPrusaFrame: (frame) => handlePrusaFrame(printerId, frame),
     // Keepalive payload getter — the last telemetry we'd mirror (see lastUpstreamFrame).
     keepalive: () => lastUpstreamFrame.get(printerId),
   });
@@ -329,13 +371,18 @@ async function handleMessage(printerId, raw) {
     return;
   }
 
-  // Inline file-transfer chunk request (during a firmware push). The printer
-  // sends these instead of telemetry while a transfer is active; serve the
-  // requested byte range directly and skip the DB/telemetry path.
+  // Inline file-transfer chunk request. The printer sends these (instead of
+  // telemetry) while an inline download is active.
+  //  - SpoolSync-initiated push (firmware/file from us): serve the bytes locally.
+  //  - Prusa-initiated download (e.g. a print file): forward the request UPSTREAM
+  //    so Prusa serves the chunks; its 'T' frames are relayed back to the printer
+  //    (see handlePrusaFrame). This is what makes proxied printing work.
   if (body.transfer === 'inline') {
     const session = inlineSessions.get(printerId);
     if (session && Number(body.file_id) === session.fileId) {
       serveInlineRange(printerId, body.start, body.end);
+    } else if (hasUpstream(printerId)) {
+      sendToPrusa(printerId, JSON.stringify(stripSpoolSyncMeta(body)));
     } else {
       logger.warn(`[connect-ws] inline request from ${printerId} with no matching session (file_id ${body?.file_id})`);
     }
