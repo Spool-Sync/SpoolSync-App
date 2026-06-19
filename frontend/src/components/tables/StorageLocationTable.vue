@@ -34,7 +34,7 @@
 
     <template #item.actions="{ item }">
       <v-btn icon="mdi-pencil" size="small" variant="text" @click.stop="$emit('edit', item)" />
-      <v-btn icon="mdi-delete" size="small" variant="text" color="error" @click.stop="$emit('delete', item.storageLocationId)" />
+      <v-btn icon="mdi-delete" size="small" variant="text" color="error" @click.stop="$emit('delete', item)" />
     </template>
   </v-data-table>
 </template>

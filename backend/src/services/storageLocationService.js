@@ -32,7 +32,14 @@ export async function update(storageLocationId, data) {
 }
 
 export async function remove(storageLocationId) {
-  await prisma.storageLocation.delete({ where: { storageLocationId } });
+  // Detach any linked spools first. The StorageLocationSpool relation is a
+  // required FK with no cascade, so deleting a location that still has spools
+  // would otherwise be blocked. The spools themselves are kept — only their
+  // link to this location is removed. Zones cascade-delete automatically.
+  await prisma.$transaction([
+    prisma.storageLocationSpool.deleteMany({ where: { storageLocationId } }),
+    prisma.storageLocation.delete({ where: { storageLocationId } }),
+  ]);
   getIO()?.emit('storageLocation:deleted', { storageLocationId });
 }
 
