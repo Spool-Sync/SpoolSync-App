@@ -1,7 +1,8 @@
 import { spawn } from 'child_process';
-import { mkdir } from 'fs/promises';
+import { mkdir, readFile, writeFile } from 'fs/promises';
 import path from 'path';
 import { PrismaClient } from '@prisma/client';
+import logger from '../middleware/logger.js';
 
 const prisma = new PrismaClient();
 const BOUNDARY = 'spoolsyncframe';
@@ -222,6 +223,149 @@ export async function snapshotCamera(printerId, res) {
   res.setHeader('Content-Length', frame.length);
   res.setHeader('Cache-Control', 'no-store');
   res.end(frame);
+}
+
+// ── Camera posters ────────────────────────────────────────────────────────────
+// A background poller periodically captures one JPEG frame per camera-equipped
+// printer and caches it (in memory + on disk).  The frontend shows this poster
+// instantly while the live MJPEG stream warms up in the background, so the user
+// never stares at a blank box waiting for FFmpeg to connect.
+const POSTER_DIR = path.join(process.env.FILE_STORAGE_PATH ?? '/app/files', 'camera-posters');
+const POSTER_INTERVAL_MS = parseInt(process.env.CAMERA_POSTER_INTERVAL_MS ?? '60000', 10);
+const POSTER_CAPTURE_TIMEOUT_MS = parseInt(process.env.CAMERA_POSTER_TIMEOUT_MS ?? '12000', 10);
+const posterCache = new Map(); // printerId → Buffer (latest captured frame)
+const posterInFlight = new Set(); // printerIds currently being captured
+let posterInterval = null;
+
+function posterPath(printerId) {
+  return path.join(POSTER_DIR, `${String(printerId).replace(/[^\w.-]/g, '_')}.jpg`);
+}
+
+/** Capture a single scaled JPEG frame from a camera URL into a Buffer (one-shot ffmpeg). */
+function captureSnapshotToBuffer(cameraUrl) {
+  return new Promise((resolve, reject) => {
+    const args = [
+      '-loglevel', 'error',
+      ...(cameraUrl.startsWith('rtsp://') ? ['-rtsp_transport', 'tcp'] : []),
+      '-i', cameraUrl,
+      '-frames:v', '1',
+      '-vf', 'scale=640:360',
+      '-q:v', '5',
+      '-f', 'image2',
+      '-vcodec', 'mjpeg',
+      'pipe:1',
+    ];
+    const ff = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const chunks = [];
+    let errOut = '';
+    const timer = setTimeout(() => {
+      try { ff.kill('SIGKILL'); } catch { /**/ }
+      reject(new Error('snapshot timeout'));
+    }, POSTER_CAPTURE_TIMEOUT_MS);
+    ff.stdout.on('data', (c) => chunks.push(c));
+    ff.stderr.on('data', (d) => { errOut += d.toString(); });
+    ff.on('close', (code) => {
+      clearTimeout(timer);
+      if (code === 0 && chunks.length) resolve(Buffer.concat(chunks));
+      else reject(new Error(`ffmpeg snapshot exited ${code}: ${errOut.trim()}`));
+    });
+    ff.on('error', (err) => { clearTimeout(timer); reject(err); });
+  });
+}
+
+/** Latest cached poster for a printer, lazily hydrated from disk so it survives restarts. */
+async function getPoster(printerId) {
+  const cached = posterCache.get(printerId);
+  if (cached) return cached;
+  try {
+    const buf = await readFile(posterPath(printerId));
+    posterCache.set(printerId, buf);
+    return buf;
+  } catch {
+    return null;
+  }
+}
+
+/** Capture a fresh poster and store it in memory + on disk. */
+async function refreshPoster(printerId, cameraUrl) {
+  const buf = await captureSnapshotToBuffer(cameraUrl);
+  posterCache.set(printerId, buf);
+  try {
+    await mkdir(POSTER_DIR, { recursive: true });
+    await writeFile(posterPath(printerId), buf);
+  } catch (err) {
+    logger.warn(`[camera-poster] failed to persist poster for ${printerId}: ${err.message}`);
+  }
+  return buf;
+}
+
+/**
+ * Serve the cached poster JPEG for a printer.  Returns instantly from cache;
+ * on a cold miss it attempts a single best-effort capture so the first view
+ * isn't blank.  404 if no frame can be produced.
+ */
+export async function servePoster(printerId, res) {
+  let buf = await getPoster(printerId);
+  if (!buf) {
+    const printer = await prisma.printer.findUnique({
+      where: { printerId },
+      select: { cameraUrl: true },
+    });
+    if (!printer) return res.status(404).json({ error: 'Printer not found' });
+    if (!printer.cameraUrl) return res.status(404).json({ error: 'No camera URL configured' });
+    if (!posterInFlight.has(printerId)) {
+      posterInFlight.add(printerId);
+      try {
+        buf = await refreshPoster(printerId, printer.cameraUrl);
+      } catch {
+        /* camera unreachable — fall through to 404 */
+      } finally {
+        posterInFlight.delete(printerId);
+      }
+    }
+  }
+  if (!buf) return res.status(404).json({ error: 'No poster available yet' });
+  if (!res.writable) return;
+  res.setHeader('Content-Type', 'image/jpeg');
+  res.setHeader('Content-Length', buf.length);
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(buf);
+}
+
+async function pollPosters() {
+  let printers;
+  try {
+    printers = await prisma.printer.findMany({
+      where: { cameraUrl: { not: null }, NOT: { status: 'OFFLINE' } },
+      select: { printerId: true, cameraUrl: true },
+    });
+  } catch (err) {
+    logger.error(`[camera-poster] failed to fetch printers: ${err.message}`);
+    return;
+  }
+
+  for (const printer of printers) {
+    if (posterInFlight.has(printer.printerId)) continue; // a capture is already running
+    posterInFlight.add(printer.printerId);
+    refreshPoster(printer.printerId, printer.cameraUrl)
+      .catch(() => { /* camera offline / ffmpeg error — keep the last good poster */ })
+      .finally(() => posterInFlight.delete(printer.printerId));
+  }
+}
+
+/** Start the periodic poster refresh loop (idempotent). */
+export function startPosterPolling() {
+  if (posterInterval) return;
+  logger.info(`[camera-poster] capturing posters every ${POSTER_INTERVAL_MS / 1000}s`);
+  pollPosters(); // warm immediately on boot
+  posterInterval = setInterval(pollPosters, POSTER_INTERVAL_MS);
+}
+
+export function stopPosterPolling() {
+  if (posterInterval) {
+    clearInterval(posterInterval);
+    posterInterval = null;
+  }
 }
 
 /**

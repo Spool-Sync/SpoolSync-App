@@ -4,7 +4,7 @@ import * as printerLedService from '../services/printerLedService.js';
 import * as printerFileService from '../services/printerFileService.js';
 import { uploadDirectToPrinter } from '../services/printerPrintService.js';
 import * as printerControlService from '../services/printerControlService.js';
-import { streamCamera, snapshotCamera } from '../services/cameraService.js';
+import { streamCamera, snapshotCamera, servePoster } from '../services/cameraService.js';
 import * as timelapseService from '../services/timelapseService.js';
 import * as recordingService from '../services/recordingService.js';
 import * as firmwareService from '../services/firmwareService.js';
@@ -50,6 +50,14 @@ export async function cameraStream(req, res, next) {
 export async function cameraSnapshot(req, res, next) {
   try {
     await snapshotCamera(req.params.printerId, res);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function cameraPoster(req, res, next) {
+  try {
+    await servePoster(req.params.printerId, res);
   } catch (err) {
     next(err);
   }

@@ -18,6 +18,7 @@ const router = Router();
 // because <img src>, <video src> and download links can't send an Authorization header.
 router.get('/:printerId/camera', authenticateQuery, printerController.cameraStream);
 router.get('/:printerId/camera/snapshot', authenticateQuery, printerController.cameraSnapshot);
+router.get('/:printerId/camera/poster', authenticateQuery, printerController.cameraPoster);
 router.get('/:printerId/files/thumbnail', authenticateQuery, printerController.proxyFileThumbnail);
 router.get('/:printerId/timelapse/:jobId/:filename', authenticateQuery, printerController.serveTimelapseFile);
 

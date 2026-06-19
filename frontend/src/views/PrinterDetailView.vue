@@ -38,12 +38,24 @@
             :class="`hero-camera--${printer.status.toLowerCase()}`"
           >
             <div v-if="printer.cameraUrl && cameraToken" class="camera-stream">
+              <!-- Instant poster: last cached frame, shown until the live stream warms up -->
               <img
+                v-show="!posterError"
+                class="camera-poster"
+                :src="`/api/v1/printers/${printer.printerId}/camera/poster?token=${cameraToken}`"
+                alt="Latest camera frame"
+                @error="posterError = true"
+              />
+              <!-- Live MJPEG stream, fades in over the poster once the first frame arrives -->
+              <img
+                class="camera-live"
+                :class="{ 'camera-live--ready': streamLive }"
                 :src="`/api/v1/printers/${printer.printerId}/camera?token=${cameraToken}`"
                 alt="Camera stream"
+                @load="streamLive = true"
                 @error="cameraError = true"
               />
-              <div v-if="cameraError" class="camera-error">
+              <div v-if="cameraError && !streamLive" class="camera-error">
                 <v-icon size="36" color="error" class="mb-1"
                   >mdi-camera-off</v-icon
                 >
@@ -2069,6 +2081,8 @@ const holderCount = ref(0);
 const settingCount = ref(false);
 const editDialog = ref(false);
 const cameraError = ref(false);
+const streamLive = ref(false); // true once the live MJPEG stream has rendered a frame
+const posterError = ref(false); // true if no poster is available yet
 const cameraToken = computed(() => authStore.token);
 
 const assignDialog = ref(false);
@@ -2456,6 +2470,8 @@ onActivated(async () => {
     _mountedPrinterId = route.params.printerId;
     loading.value = true;
     cameraError.value = false;
+    streamLive.value = false;
+    posterError.value = false;
     const [printerData, jobs, , devicesData] = await Promise.all([
       printerStore.fetchPrinter(route.params.printerId),
       printerStore.fetchPrintJobs(route.params.printerId),
@@ -3171,6 +3187,20 @@ function formatJobDate(iso) {
   height: 100%;
   object-fit: cover;
   display: block;
+}
+
+/* Poster and live stream are stacked; the live stream fades in over the poster. */
+.camera-stream .camera-poster,
+.camera-stream .camera-live {
+  position: absolute;
+  inset: 0;
+}
+.camera-stream .camera-live {
+  opacity: 0;
+  transition: opacity 0.4s ease;
+}
+.camera-stream .camera-live--ready {
+  opacity: 1;
 }
 
 .camera-error {
