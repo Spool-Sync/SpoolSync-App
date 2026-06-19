@@ -247,6 +247,9 @@ function captureSnapshotToBuffer(cameraUrl) {
     const args = [
       '-loglevel', 'error',
       ...(cameraUrl.startsWith('rtsp://') ? ['-rtsp_transport', 'tcp'] : []),
+      // Fail fast on dead/stalled cameras: abort if no I/O for 5s (µs units)
+      // instead of blocking the capture until the hard SIGKILL timeout.
+      '-rw_timeout', '5000000',
       '-i', cameraUrl,
       '-frames:v', '1',
       '-vf', 'scale=640:360',
@@ -299,32 +302,29 @@ async function refreshPoster(printerId, cameraUrl) {
   return buf;
 }
 
+/** Kick off a background poster capture (deduped) without blocking a request. */
+function triggerPosterRefresh(printerId) {
+  if (posterInFlight.has(printerId)) return;
+  posterInFlight.add(printerId);
+  prisma.printer
+    .findUnique({ where: { printerId }, select: { cameraUrl: true } })
+    .then((printer) => (printer?.cameraUrl ? refreshPoster(printerId, printer.cameraUrl) : null))
+    .catch(() => { /* camera unreachable — the next poll will retry */ })
+    .finally(() => posterInFlight.delete(printerId));
+}
+
 /**
- * Serve the cached poster JPEG for a printer.  Returns instantly from cache;
- * on a cold miss it attempts a single best-effort capture so the first view
- * isn't blank.  404 if no frame can be produced.
+ * Serve the cached poster JPEG for a printer.  Always responds instantly: it
+ * returns the warm cached frame, or 404 on a cold miss while kicking off a
+ * background capture so the next request is warm.  It never blocks on a slow
+ * or unreachable camera — the frontend falls back to the live stream.
  */
 export async function servePoster(printerId, res) {
-  let buf = await getPoster(printerId);
+  const buf = await getPoster(printerId);
   if (!buf) {
-    const printer = await prisma.printer.findUnique({
-      where: { printerId },
-      select: { cameraUrl: true },
-    });
-    if (!printer) return res.status(404).json({ error: 'Printer not found' });
-    if (!printer.cameraUrl) return res.status(404).json({ error: 'No camera URL configured' });
-    if (!posterInFlight.has(printerId)) {
-      posterInFlight.add(printerId);
-      try {
-        buf = await refreshPoster(printerId, printer.cameraUrl);
-      } catch {
-        /* camera unreachable — fall through to 404 */
-      } finally {
-        posterInFlight.delete(printerId);
-      }
-    }
+    triggerPosterRefresh(printerId);
+    return res.status(404).json({ error: 'No poster available yet' });
   }
-  if (!buf) return res.status(404).json({ error: 'No poster available yet' });
   if (!res.writable) return;
   res.setHeader('Content-Type', 'image/jpeg');
   res.setHeader('Content-Length', buf.length);

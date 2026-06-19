@@ -15,9 +15,9 @@
         <img
           v-show="!posterError"
           class="camera-poster"
-          :src="`/api/v1/printers/${printer.printerId}/camera/poster?token=${cameraToken}`"
+          :src="`/api/v1/printers/${printer.printerId}/camera/poster?token=${cameraToken}&a=${posterAttempt}`"
           alt="Latest camera frame"
-          @error="posterError = true"
+          @error="onPosterError"
         />
         <!-- Live MJPEG stream, fades in over the poster once the first frame arrives -->
         <img
@@ -265,7 +265,19 @@ const authStore = useAuthStore();
 const cameraToken = computed(() => authStore.token);
 const cameraError = ref(false);
 const streamLive = ref(false); // true once the live MJPEG stream has rendered a frame
-const posterError = ref(false); // true if no poster is available yet
+const posterError = ref(false); // true once we've given up fetching a poster
+const posterAttempt = ref(0); // cache-buster; bumped to retry a cold poster
+const POSTER_MAX_ATTEMPTS = 5;
+
+// A cold poster returns 404 instantly while the backend captures one in the
+// background; retry a few times so it appears without a full page reload.
+function onPosterError() {
+  if (posterAttempt.value >= POSTER_MAX_ATTEMPTS) {
+    posterError.value = true;
+    return;
+  }
+  setTimeout(() => { posterAttempt.value += 1; }, 3000);
+}
 const thumbnailError = ref(false);
 
 // Prusa Connect proxy health (single-connection mode): the backend relays Prusa
