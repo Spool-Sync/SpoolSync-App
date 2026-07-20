@@ -395,3 +395,23 @@ model AppLog {
   @@index([level])
   @@map("app_logs")
 }
+
+// Fleet-wide OpenTelemetry relay config (single row, OidcConfig-style).
+//
+// Printers running SpoolSync firmware emit OTLP logs + metrics over their
+// existing SpoolSync link; the backend enriches them with resource attributes
+// and forwards to `endpoint` (an OTLP/HTTP collector). Off by default — no
+// printer emits until this is enabled, and the collector endpoint is set here.
+model OtelConfig {
+  id             String   @id @default(uuid())
+  enabled        Boolean  @default(false)
+  endpoint       String   @default("") // OTLP/HTTP base URL, e.g. https://signoz.honex.life:4318
+  headers        Json?    // optional extra headers to send to the collector (auth, etc.)
+  logsEnabled    Boolean  @default(true)
+  metricsEnabled Boolean  @default(true)
+  serviceName    String   @default("spoolsync-printer") // OTEL service.name for the fleet
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@map("otel_configs")
+}

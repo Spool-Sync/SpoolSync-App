@@ -781,6 +781,18 @@ export async function notifyCatalogChanged() {
   }
 }
 
+// Push the current OpenTelemetry enable flags to every connected printer. Called
+// when the fleet OtelConfig changes so printers start/stop emitting immediately.
+// The command is idempotent, so over-calling is safe. Imported lazily to avoid a
+// module init cycle with otelConfigService.
+export async function broadcastOtelConfig() {
+  if (!wsBroadcaster) {
+    return;
+  }
+  const { currentOtelCommand } = await import('./otelConfigService.js');
+  wsBroadcaster(await currentOtelCommand());
+}
+
 export async function getConnectPrinter(printerId) {
   return prisma.printer.findUnique({ where: { printerId } });
 }

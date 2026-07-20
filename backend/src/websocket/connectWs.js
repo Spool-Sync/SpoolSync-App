@@ -473,6 +473,13 @@ export function initConnectWs(httpServer) {
         .then((cmd) => sendCommandWs(printerId, cmd))
         .catch((e) => logger.warn(`[connect-ws] catalog version push failed: ${e.message}`));
 
+      // Push the current OpenTelemetry enable flags so a printer that connects
+      // (or reconnects) after the fleet config changed starts/stops emitting.
+      import('../services/otelConfigService.js')
+        .then(({ currentOtelCommand }) => currentOtelCommand())
+        .then((cmd) => sendCommandWs(printerId, cmd))
+        .catch((e) => logger.warn(`[connect-ws] otel flag push failed: ${e.message}`));
+
       // If this printer is registered to Prusa Connect via us, start proxying.
       ensureUpstreamForPrinter(printerId).catch((e) =>
         logger.warn(`[connect-ws] upstream start failed for ${printerId}: ${e.message}`));

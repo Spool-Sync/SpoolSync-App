@@ -17,6 +17,7 @@ import webauthnRoutes from "./webauthn.js";
 import logRoutes from "./logs.js";
 import prusaConnectRoutes from "./prusaConnect.js";
 import slicerRoutes from "./slicer.js";
+import settingsRoutes from "./settings.js";
 
 const router = Router();
 
@@ -38,5 +39,6 @@ router.use("/webauthn", webauthnRoutes);
 router.use("/logs", logRoutes);
 router.use("/prusa-connect", prusaConnectRoutes);
 router.use("/slicer", slicerRoutes);
+router.use("/settings", settingsRoutes);
 
 export default router;

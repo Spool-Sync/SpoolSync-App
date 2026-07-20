@@ -13,6 +13,7 @@
 import { Router } from 'express';
 import { authenticateConnectRequest } from '../services/connectServerService.js';
 import { assignSpoolToHolder } from '../services/printerService.js';
+import * as otelConfigService from '../services/otelConfigService.js';
 import { PrismaClient } from '@prisma/client';
 import logger from '../middleware/logger.js';
 
@@ -105,5 +106,27 @@ router.get('/catalog/:brand/:material', async (req, res, next) => {
     });
   } catch (err) { next(err); }
 });
+
+// ─── OpenTelemetry relay ─────────────────────────────────────────────────────
+// The firmware POSTs OTLP/JSON here over its existing SpoolSync link; the backend
+// stamps resource attributes and forwards to the configured collector. Body is a
+// standard OTLP payload: { resourceLogs: [...] } or { resourceMetrics: [...] }.
+// 202 = accepted (whether or not it was actually forwarded — a disabled relay is
+// not the printer's problem); 502 only when the collector itself failed, so the
+// firmware can back off. The printer treats OTEL as fire-and-forget either way.
+function otelHandler(kind) {
+  return async (req, res, next) => {
+    try {
+      const result = await otelConfigService.forward(kind, req.printer, req.body);
+      res.status(202).json(result);
+    } catch (err) {
+      logger.warn(`[printerCallback] otel ${kind} forward failed for ${req.printer.printerId}: ${err.message}`);
+      res.status(err.status === 503 ? 202 : 502).json({ forwarded: false, error: err.message });
+    }
+  };
+}
+
+router.post('/otel/logs', otelHandler('logs'));
+router.post('/otel/metrics', otelHandler('metrics'));
 
 export default router;
