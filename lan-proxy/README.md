@@ -39,6 +39,18 @@ public hop stays fully TLS.**
   images and encrypted print files under `/f/*` pass through without loading
   into memory.
 
+## Telemetry (OpenTelemetry) rides the same hop — automatically
+
+If a printer has the SpoolSync OpenTelemetry exporter enabled, it POSTs its
+compact log/metric batches to `/api/v1/printer-callbacks/otel/{logs,metrics}` on
+**the same endpoint it is already configured with** (the firmware reuses its
+SpoolSync host/port for OTel — it never opens a second connection). So the moment
+a printer points at this proxy, its OTel traffic flows through here too — plaintext
+on the LAN → TLS to the cloud — with **no extra configuration or registration**.
+The backend expands the batches into OTLP and forwards them to the fleet
+collector. (Verified end-to-end: a `POST …/otel/metrics` through the proxy arrives
+upstream with the printer's `Fingerprint`/`Token` intact and the `Host` rewritten.)
+
 ## Security caveat — read this
 
 The LAN hop is **plaintext**. That plaintext carries the printer's forwarded
