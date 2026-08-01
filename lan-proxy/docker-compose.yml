@@ -1,0 +1,27 @@
+services:
+  lan-proxy:
+    build: .
+    image: spoolsync/lan-proxy:latest
+    container_name: spoolsync-lan-proxy
+    restart: unless-stopped
+
+    # --- Networking ---------------------------------------------------------
+    # Simple published-port mode (default below). The printer points at
+    # http://<docker-host-ip>:80.
+    ports:
+      - "80:80"
+    # NOTE: If you prefer the proxy to share the host's network stack (so it is
+    # reachable on the LAN exactly as the host, and to avoid an extra NAT hop),
+    # comment out the `ports:` block above and uncomment the line below instead.
+    # Host networking only works on Linux docker hosts.
+    # network_mode: host
+
+    environment:
+      # Plaintext listener the printer connects to.
+      LISTEN_ADDR: "0.0.0.0"        # default 0.0.0.0 (all interfaces)
+      LISTEN_PORT: "80"             # default 80
+      # Upstream cloud backend (TLS is re-originated here).
+      UPSTREAM_HOST: "spoolsync.honex.life"  # default spoolsync.honex.life
+      UPSTREAM_PORT: "443"          # default 443
+      # Testing only: set to "1" to disable upstream cert verification.
+      # UPSTREAM_INSECURE_TLS: "0"  # default off; leave unset in production
