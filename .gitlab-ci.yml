@@ -1,151 +1,176 @@
 # ---------------------------------------------------------------------------
-# SpoolSync — GitLab CI/CD Pipeline
+# SpoolSync webapp — GitLab CI/CD (gitlab.honex.life/spoolsync/webapp)
 #
-# Required CI/CD variables (Settings → CI/CD → Variables):
-#   SPOOLSYNC_JWT_SECRET      — JWT signing secret (masked)
-#   SPOOLSYNC_DATABASE_URL    — Full PostgreSQL URL (masked, optional;
-#                               defaults to in-cluster DB)
-#   SYSLOG_HOST               — Syslog host (optional)
-#   KUBECONFIG                — Base64-encoded kubeconfig with cluster access
-#   REGISTRY_USER             — Registry username for artifacts.honex.life
-#   REGISTRY_PASS             — Registry password (masked)
+# Follows the honex-ci conventions used by accord / kubenova:
+#   hetzner-small|medium  Hetzner Cloud docker-autoscaler runners, one fresh VM
+#                         per job. All validate + image-build work runs here.
+#   k3s-hetzner           the in-cluster instance runner. Only `deploy` uses it.
+#
+# Images are pushed to the Honex registry's internal name
+# (registry-internal.honex.life, see honex/registry/README-ci-registry.md) and
+# pulled in the Prague cluster through its planet, registry.prague.k3s (the
+# repository in helm/spoolsync/values.yaml), which serves the same spoolsync/*
+# repos.
+#
+# Group variables (spoolsync group → Settings → CI/CD → Variables):
+#   SPOOLSYNC_REGISTRY_TOKEN  regtok `spoolsync-ci`, push+pull spoolsync/* (masked).
+#                             Gates build + deploy; without it validate:image
+#                             proves the Dockerfiles still build.
+#   KUBE_CONFIG_PRAGUE        base64 kubeconfig for the Prague cluster. Without
+#                             it `deploy` exits green (nothing to deploy to).
+# Optional:
+#   SPOOLSYNC_JWT_SECRET, SPOOLSYNC_DATABASE_URL, SYSLOG_HOST — same fallbacks
+#   as deploy.sh (reuse the cluster secret / in-cluster DB).
 # ---------------------------------------------------------------------------
+
+stages: [validate, build, deploy]
+
+workflow:
+  auto_cancel:
+    on_new_commit: interruptible
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_PIPELINE_SOURCE == "web"
+
+default:
+  interruptible: true
 
 variables:
-  REGISTRY: artifacts.honex.life
-  BACKEND_REPO: ${REGISTRY}/spoolsync/backend
-  FRONTEND_REPO: ${REGISTRY}/spoolsync/frontend
+  REGISTRY: registry-internal.honex.life
+  BACKEND_IMAGE: "$REGISTRY/spoolsync/backend"
+  FRONTEND_IMAGE: "$REGISTRY/spoolsync/frontend"
+  # What the Prague kubelet pulls (planet in front of the same repos).
+  PULL_REGISTRY: registry.prague.k3s
+  TAG: "$CI_COMMIT_SHORT_SHA"
   NAMESPACE: spoolsync
   RELEASE: spoolsync
-  TAG: ${CI_COMMIT_SHORT_SHA}
-
-stages:
-  - build
-  - push
-  - deploy
 
 # ---------------------------------------------------------------------------
-# Build
+# validate
 # ---------------------------------------------------------------------------
 
-.build_base:
-  stage: build
+validate:backend:
+  stage: validate
+  image: node:20-bookworm
+  tags: [hetzner-small]
+  needs: []
+  script:
+    - cd backend
+    - npm ci
+    - npx prisma generate
+    - node --test test/
+
+validate:frontend:
+  stage: validate
+  image: node:20-bookworm
+  tags: [hetzner-small]
+  needs: []
+  script:
+    - cd frontend
+    - npm ci
+    - npm run build
+
+.docker:
   image: docker:27
-  services:
-    - docker:27-dind
+  services: [docker:27-dind]
+  tags: [hetzner-medium]
+  variables:
+    DOCKER_HOST: tcp://docker:2375/
+    DOCKER_TLS_CERTDIR: ""
+    DOCKER_BUILDKIT: "1"
   before_script:
-    - docker login -u "${REGISTRY_USER}" -p "${REGISTRY_PASS}" "${REGISTRY}"
-  only:
-    - main
-
-build:backend:
-  extends: .build_base
-  script:
     - |
-      docker build \
-        --build-arg APP_VERSION="${TAG}" \
-        -t "${BACKEND_REPO}:${TAG}" \
-        -t "${BACKEND_REPO}:latest" \
-        ./backend
-    - docker push "${BACKEND_REPO}:${TAG}"
-    - docker push "${BACKEND_REPO}:latest"
+      for i in $(seq 1 120); do docker info >/dev/null 2>&1 && break; sleep 1; done
 
-build:frontend:
-  extends: .build_base
+# Proves both Dockerfiles build while there is no registry token to push with.
+validate:image:
+  extends: .docker
+  stage: validate
+  needs: []
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && !$SPOOLSYNC_REGISTRY_TOKEN'
   script:
-    - |
-      docker build \
-        --build-arg APP_VERSION="${TAG}" \
-        -t "${FRONTEND_REPO}:${TAG}" \
-        -t "${FRONTEND_REPO}:latest" \
-        ./frontend
-    - docker push "${FRONTEND_REPO}:${TAG}"
-    - docker push "${FRONTEND_REPO}:latest"
+    - docker build --build-arg APP_VERSION="$TAG" -t spoolsync-backend:validate ./backend
+    - docker build --build-arg APP_VERSION="$TAG" -t spoolsync-frontend:validate ./frontend
 
 # ---------------------------------------------------------------------------
-# Deploy (Helm + post-deploy migrations/seed)
+# build — one job per image, pushes :<sha> and :latest
+# ---------------------------------------------------------------------------
+
+build:
+  extends: .docker
+  stage: build
+  needs: []
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $SPOOLSYNC_REGISTRY_TOKEN'
+    - if: '$CI_PIPELINE_SOURCE == "web" && $SPOOLSYNC_REGISTRY_TOKEN'
+  parallel:
+    matrix:
+      - COMPONENT: [backend, frontend]
+  script:
+    - echo "$SPOOLSYNC_REGISTRY_TOKEN" | docker login -u spoolsync --password-stdin "$REGISTRY"
+    - IMAGE="$REGISTRY/spoolsync/$COMPONENT"
+    - docker build --build-arg APP_VERSION="$TAG" -t "$IMAGE:$TAG" -t "$IMAGE:latest" "./$COMPONENT"
+    - docker push "$IMAGE:$TAG"
+    # :latest after the tag — concurrent pushes to one repo race on the manifest.
+    - docker push "$IMAGE:latest"
+
+# ---------------------------------------------------------------------------
+# deploy — Helm upgrade into the Prague cluster, then schema push + first seed
+# (same steps as deploy.sh).
 # ---------------------------------------------------------------------------
 
 deploy:
   stage: deploy
-  image: alpine:3.20
-  needs:
-    - build:backend
-    - build:frontend
+  image: alpine/k8s:1.31.11
+  tags: [k3s-hetzner]
+  interruptible: false
+  resource_group: production
+  needs: [build, validate:backend, validate:frontend]
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $SPOOLSYNC_REGISTRY_TOKEN'
+    - if: '$CI_PIPELINE_SOURCE == "web" && $SPOOLSYNC_REGISTRY_TOKEN'
   before_script:
-    # Install kubectl + helm
-    - apk add --no-cache curl bash openssl
-    - curl -fsSL https://dl.k8s.io/release/v1.30.0/bin/linux/amd64/kubectl -o /usr/local/bin/kubectl && chmod +x /usr/local/bin/kubectl
-    - curl -fsSL https://get.helm.sh/helm-v3.15.0-linux-amd64.tar.gz | tar -xz -C /usr/local/bin --strip-components=1 linux-amd64/helm
-    # Write kubeconfig
+    - if [ -z "${KUBE_CONFIG_PRAGUE:-}" ]; then echo "KUBE_CONFIG_PRAGUE not set, skipping deploy"; exit 0; fi
     - mkdir -p ~/.kube
-    - echo "${KUBECONFIG}" | base64 -d > ~/.kube/config
+    - echo "$KUBE_CONFIG_PRAGUE" | base64 -d > ~/.kube/config
     - chmod 600 ~/.kube/config
+    - kubectl config current-context
   script:
-    # Resolve JWT secret
+    - if [ -z "${KUBE_CONFIG_PRAGUE:-}" ]; then exit 0; fi
     - |
-      if [ -n "${SPOOLSYNC_JWT_SECRET:-}" ]; then
-        JWT_SECRET="${SPOOLSYNC_JWT_SECRET}"
-        echo "Using JWT secret from CI variable"
-      elif kubectl get secret "${RELEASE}-secret" -n "${NAMESPACE}" > /dev/null 2>&1; then
-        JWT_SECRET=$(kubectl get secret "${RELEASE}-secret" -n "${NAMESPACE}" \
-          -o jsonpath='{.data.JWT_SECRET}' | base64 -d)
-        echo "Reusing existing JWT secret from cluster"
-      else
+      secret() { kubectl get secret "$RELEASE-secret" -n "$NAMESPACE" -o jsonpath="{.data.$1}" 2>/dev/null | base64 -d 2>/dev/null || true; }
+      JWT_SECRET="${SPOOLSYNC_JWT_SECRET:-$(secret JWT_SECRET)}"
+      if [ -z "$JWT_SECRET" ]; then
         JWT_SECRET="$(openssl rand -hex 32)"
-        echo "WARNING: Generated a new JWT secret — existing sessions will be invalidated"
+        echo "WARNING: generated a new JWT secret — existing sessions are invalidated"
       fi
+      DATABASE_URL="${SPOOLSYNC_DATABASE_URL:-postgresql://spoolsync:spoolsync@postgresql.databases.svc.cluster.local:5432/spoolsync?schema=public}"
+      SYSLOG_HOST_VALUE="${SYSLOG_HOST:-$(secret SYSLOG_HOST)}"
 
-    # Resolve database URL
-    - DATABASE_URL="${SPOOLSYNC_DATABASE_URL:-postgresql://spoolsync:spoolsync@postgresql.databases.svc.cluster.local:5432/spoolsync?schema=public}"
+      kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
+      helm dependency build ./helm/spoolsync >/dev/null 2>&1 || true
+      helm upgrade --install "$RELEASE" ./helm/spoolsync \
+        --namespace "$NAMESPACE" \
+        --set "backend.image.repository=$PULL_REGISTRY/spoolsync/backend" \
+        --set "frontend.image.repository=$PULL_REGISTRY/spoolsync/frontend" \
+        --set "backend.image.tag=$TAG" \
+        --set "frontend.image.tag=$TAG" \
+        --set "secrets.jwtSecret=$JWT_SECRET" \
+        --set "secrets.databaseUrl=$DATABASE_URL" \
+        --set "secrets.syslogHost=$SYSLOG_HOST_VALUE" \
+        --wait --timeout 5m
 
-    # Resolve syslog host
-    - |
-      if [ -n "${SYSLOG_HOST:-}" ]; then
-        SYSLOG_HOST_VALUE="${SYSLOG_HOST}"
-      elif kubectl get secret "${RELEASE}-secret" -n "${NAMESPACE}" > /dev/null 2>&1; then
-        SYSLOG_HOST_VALUE=$(kubectl get secret "${RELEASE}-secret" -n "${NAMESPACE}" \
-          -o jsonpath='{.data.SYSLOG_HOST}' | base64 -d 2>/dev/null || echo "")
-      else
-        SYSLOG_HOST_VALUE=""
-      fi
-
-    # Ensure namespace exists
-    - kubectl create namespace "${NAMESPACE}" --dry-run=client -o yaml | kubectl apply -f -
-
-    # Helm deploy
-    - |
-      helm upgrade --install "${RELEASE}" ./helm/spoolsync \
-        --namespace "${NAMESPACE}" \
-        --set "backend.image.tag=${TAG}" \
-        --set "frontend.image.tag=${TAG}" \
-        --set "secrets.jwtSecret=${JWT_SECRET}" \
-        --set "secrets.databaseUrl=${DATABASE_URL}" \
-        --set "secrets.syslogHost=${SYSLOG_HOST_VALUE}" \
-        --wait --timeout 3m
-
-    # Run Prisma migrations
-    - |
-      kubectl exec -n "${NAMESPACE}" deployment/"${RELEASE}"-backend -- \
+      kubectl exec -n "$NAMESPACE" deployment/"$RELEASE"-backend -- \
         npx prisma db push --skip-generate --accept-data-loss
 
-    # Seed on first install
-    - |
-      USER_COUNT=$(kubectl exec -n "${NAMESPACE}" deployment/"${RELEASE}"-backend -- \
-        node -e "const{PrismaClient}=require('@prisma/client');const p=new PrismaClient();p.user.count().then(n=>{console.log(n);p.\$disconnect()})" 2>/dev/null || echo "0")
-      if [ "${USER_COUNT}" = "0" ]; then
-        echo "Empty database — running seed"
-        kubectl exec -n "${NAMESPACE}" deployment/"${RELEASE}"-backend -- node prisma/seed.js
-      else
-        echo "Database already seeded (${USER_COUNT} user(s)) — skipping"
+      USER_COUNT=$(kubectl exec -n "$NAMESPACE" deployment/"$RELEASE"-backend -- \
+        node -e "const{PrismaClient}=require('@prisma/client');const p=new PrismaClient();p.user.count().then(n=>{console.log(n);p.\$disconnect()})" 2>/dev/null || echo 0)
+      if [ "$USER_COUNT" = "0" ]; then
+        kubectl exec -n "$NAMESPACE" deployment/"$RELEASE"-backend -- node prisma/seed.js
       fi
-
-    - echo "Done — SpoolSync ${TAG} is live in namespace '${NAMESPACE}'"
-    - echo "  Backend image:  ${BACKEND_REPO}:${TAG}"
-    - echo "  Frontend image: ${FRONTEND_REPO}:${TAG}"
-
+      echo "SpoolSync $TAG live in $NAMESPACE"
   environment:
     name: production
     url: https://spoolsync.honex.life
-  only:
-    - main
