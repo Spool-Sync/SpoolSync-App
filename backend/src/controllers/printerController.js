@@ -451,6 +451,15 @@ export async function flashFirmwareFile(req, res, next) {
 
 // List the firmware versions available (from the CDN manifest) for this
 // printer's model, newest first.
+// Update-available status for every printer at once, keyed by printerId.
+// Backs the badge on the printers list — one call instead of one per printer.
+export async function getFirmwareUpdates(req, res, next) {
+  try {
+    const printers = await printerService.list();
+    res.json(await firmwareService.getUpdateStatusMany(printers));
+  } catch (err) { next(err); }
+}
+
 export async function getFirmwareAvailable(req, res, next) {
   try {
     res.json(await firmwareService.getAvailableForPrinter(req.params.printerId));

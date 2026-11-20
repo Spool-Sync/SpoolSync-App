@@ -12,6 +12,9 @@ export const usePrinterStore = defineStore('printers', () => {
   // Per-printer firmware-update progress, keyed by printerId:
   //   { version, model, state: 'pushing'|'flashing'|'error', progress, sent, total, message }
   const firmwareProgress = ref({});
+  // Per-printer firmware update availability, keyed by printerId:
+  //   { model, currentVersion, latestVersion, updateAvailable, canUpdate }
+  const firmwareUpdates = ref({});
 
   async function fetchPrinters() {
     loading.value = true;
@@ -140,6 +143,17 @@ export const usePrinterStore = defineStore('printers', () => {
   async function getFirmwareSettings(printerId) {
     const { data } = await apiClient.get(`/printers/${printerId}/settings`);
     return data;
+  }
+
+  // Fleet-wide update status for the badge on the printers list. Non-fatal:
+  // the CDN being unreachable must not blank out the list.
+  async function fetchFirmwareUpdates() {
+    try {
+      const { data } = await apiClient.get('/printers/firmware/updates');
+      firmwareUpdates.value = data;
+    } catch {
+      firmwareUpdates.value = {};
+    }
   }
 
   async function getFirmwareAvailable(printerId) {
@@ -310,5 +324,5 @@ export const usePrinterStore = defineStore('printers', () => {
     delete firmwareProgress.value[printerId];
   }
 
-  return { printers, loading, error, integrationTypes, printerFilesMap, firmwareProgress, fetchPrinters, fetchPrinter, createPrinter, updatePrinter, deletePrinter, syncStatus, setSpoolHolderCount, configureHolder, assignSpool, removeSpool, fetchPrintJobs, reloadFilaments, stageSpool, clearStagedSpool, beginReload, setLeds, stopLeds, listPrinterFiles, startPrinterFilePrint, deletePrinterFile, flashFirmwareFile, getFirmwareSettings, updateFirmwareSettings, getFirmwareAvailable, updateFirmware, firmwareFilamentLoad, firmwareFilamentUnload, firmwareFilamentChange, firmwareMove, firmwareMoveTo, firmwareHome, firmwareSelectTool, firmwarePark, firmwareDialogResponse, updateTimelapseConfig, fetchTimelapseVideos, fetchAllTimelapses, deleteTimelapse, pauseJob, resumeJob, stopJob, getTuneState, applyTune, fetchIntegrationTypes, getIntegrationType, handleStatusUpdate, handleJobUpdate, handlePrinterCreated, handlePrinterUpdated, handlePrinterDeleted, handlePrinterFilesUpdated, handleFirmwareProgress, handleFirmwareFlashing, handleFirmwareError, clearFirmwareProgress };
+  return { printers, loading, error, integrationTypes, printerFilesMap, firmwareProgress, firmwareUpdates, fetchFirmwareUpdates, fetchPrinters, fetchPrinter, createPrinter, updatePrinter, deletePrinter, syncStatus, setSpoolHolderCount, configureHolder, assignSpool, removeSpool, fetchPrintJobs, reloadFilaments, stageSpool, clearStagedSpool, beginReload, setLeds, stopLeds, listPrinterFiles, startPrinterFilePrint, deletePrinterFile, flashFirmwareFile, getFirmwareSettings, updateFirmwareSettings, getFirmwareAvailable, updateFirmware, firmwareFilamentLoad, firmwareFilamentUnload, firmwareFilamentChange, firmwareMove, firmwareMoveTo, firmwareHome, firmwareSelectTool, firmwarePark, firmwareDialogResponse, updateTimelapseConfig, fetchTimelapseVideos, fetchAllTimelapses, deleteTimelapse, pauseJob, resumeJob, stopJob, getTuneState, applyTune, fetchIntegrationTypes, getIntegrationType, handleStatusUpdate, handleJobUpdate, handlePrinterCreated, handlePrinterUpdated, handlePrinterDeleted, handlePrinterFilesUpdated, handleFirmwareProgress, handleFirmwareFlashing, handleFirmwareError, clearFirmwareProgress };
 });

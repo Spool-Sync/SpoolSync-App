@@ -90,6 +90,11 @@ function versionsEqual(a, b) {
   return parseVersion(a).raw === parseVersion(b).raw;
 }
 
+/** True when `a` is a strictly newer build than `b`. */
+function isNewer(a, b) {
+  return compareVersionsDesc(a, b) < 0;
+}
+
 /** Fetch + cache the CDN manifest. */
 export async function getManifest({ force = false } = {}) {
   if (!force && _cache.data && Date.now() - _cache.at < MANIFEST_TTL_MS) return _cache.data;
@@ -152,6 +157,58 @@ export async function getAvailableForPrinter(printerId) {
         : 'Printer is not currently connected'),
     versions,
   };
+}
+
+/**
+ * Update status for many printers at once, keyed by printerId — backs the
+ * "update available" badge on the printers list.
+ *
+ * Takes printers the caller has already loaded and reads the cached manifest
+ * once, so badging the whole list costs no extra queries and at most one CDN
+ * fetch every MANIFEST_TTL_MS.
+ */
+export async function getUpdateStatusMany(printers) {
+  const manifest = await getManifest().catch((err) => {
+    logger.warn(`[firmware] manifest fetch failed: ${err.message}`);
+    return { versions: [] };
+  });
+  return computeUpdateStatus(printers, manifest.versions, hasLiveConnectSocket);
+}
+
+/**
+ * Pure core of getUpdateStatusMany, split out for testability: given the
+ * printers, the manifest's version list, and a "is this printer live?"
+ * predicate, produce the per-printer badge status. No I/O.
+ */
+function computeUpdateStatus(printers, versions, isLive) {
+  // Newest build per model, computed once rather than per printer.
+  const newestByModel = new Map();
+  for (const v of versions) {
+    const best = newestByModel.get(v.model);
+    if (!best || isNewer(v.version, best.version)) newestByModel.set(v.model, v);
+  }
+
+  const status = {};
+  for (const printer of printers) {
+    const model = mapPrinterModel(printer);
+    const current = printer.connectionDetails?.firmwareVersion ?? printer.connectionDetails?.firmware ?? null;
+    const latest = model ? newestByModel.get(model) ?? null : null;
+    // Only SpoolSync custom-firmware printers can take these builds; stock
+    // printers would otherwise be badged for an update they can't apply.
+    const eligible = printer.connectMode === 'connect_server';
+
+    status[printer.printerId] = {
+      model,
+      currentVersion: current,
+      latestVersion: latest?.version ?? null,
+      // Compared by ordering, not string equality, so "6.5.3" and "6.5.3+0"
+      // are correctly treated as the same build. An unknown current version
+      // (printer hasn't reported INFO yet) never counts as out of date.
+      updateAvailable: !!(eligible && latest && current && isNewer(latest.version, current)),
+      canUpdate: eligible && isLive(printer.printerId),
+    };
+  }
+  return status;
 }
 
 /**
@@ -227,4 +284,4 @@ export async function startFirmwareUpdate(printerId, version) {
 }
 
 // Test seam for pure helpers (model mapping + version ordering).
-export const __test = { presetForModelString, compareVersionsDesc, versionsEqual, parseVersion };
+export const __test = { presetForModelString, compareVersionsDesc, versionsEqual, parseVersion, computeUpdateStatus };

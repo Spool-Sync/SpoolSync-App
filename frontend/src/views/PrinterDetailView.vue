@@ -19,6 +19,29 @@
       </v-chip>
       <v-spacer />
       <template v-if="printer">
+        <!-- Firmware: jump to the updater. Badged when a newer build is out. -->
+        <v-tooltip
+          v-if="isConnectServer"
+          location="bottom"
+          :text="firmwareUpdateBadge ? `Firmware ${firmwareUpdateBadge.latestVersion} available` : 'Firmware'"
+        >
+          <template #activator="{ props: tip }">
+            <v-badge
+              :model-value="!!firmwareUpdateBadge"
+              color="info"
+              dot
+              location="top end"
+            >
+              <v-btn
+                v-bind="tip"
+                variant="icon"
+                icon="mdi-flash"
+                class="mr-2"
+                @click="revealFirmwareUpdater"
+              />
+            </v-badge>
+          </template>
+        </v-tooltip>
         <v-btn
           variant="icon"
           prepend-icon="mdi-pencil"
@@ -1366,8 +1389,11 @@
       <!-- ── Firmware Update (OTA, connect_server printers) ───────────────── -->
       <v-card
         v-if="isConnectServer"
+        id="firmware-update-card"
+        ref="firmwareCard"
         rounded="xl"
         class="mb-4"
+        :class="{ 'firmware-card--flash': firmwareHighlight }"
       >
         <v-card-title class="pa-4 pb-2 d-flex align-center ga-2 text-subtitle-1 font-weight-bold">
           <v-icon size="20">mdi-cloud-download-outline</v-icon>
@@ -1922,7 +1948,7 @@
 
 <script setup>
 defineOptions({ name: "PrinterDetailView" });
-import { ref, computed, onMounted, onActivated, watchEffect } from "vue";
+import { ref, computed, onMounted, onActivated, watchEffect, nextTick } from "vue";
 import { useRoute } from "vue-router";
 import PrinterStatusChip from "@/components/PrinterStatusChip.vue";
 import PrinterForm from "@/components/forms/PrinterForm.vue";
@@ -2312,6 +2338,32 @@ const firmwareLoading = ref(false);
 const firmwareUpdating = ref(false);
 const selectedFirmwareVersion = ref(null);
 const firmwareUpdateDialog = ref(false);
+const firmwareHighlight = ref(false);
+
+// The fleet-wide badge status for this printer (populated by PrintersView; may
+// be absent on a deep-link, which just means no badge).
+const firmwareUpdateBadge = computed(() => {
+  const s = printer.value ? printerStore.firmwareUpdates[printer.value.printerId] : null;
+  return s?.updateAvailable ? s : null;
+});
+
+// Scroll the OTA card into view and flash it, from the header flash icon or a
+// ?firmware=1 deep-link off the printers list.
+function revealFirmwareUpdater() {
+  const el = document.getElementById('firmware-update-card');
+  if (!el) return;
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  firmwareHighlight.value = false;
+  requestAnimationFrame(() => { firmwareHighlight.value = true; });
+  setTimeout(() => { firmwareHighlight.value = false; }, 2000);
+}
+
+// Deep-link from the printers list ("update available" badge → ?firmware=1).
+async function maybeRevealFirmwareFromQuery() {
+  if (!route.query.firmware || !isConnectServer.value) return;
+  await nextTick();
+  revealFirmwareUpdater();
+}
 
 const firmwareProgress = computed(() =>
   printer.value ? printerStore.firmwareProgress[printer.value.printerId] ?? null : null,
@@ -2472,6 +2524,7 @@ onMounted(async () => {
     recordingMode.value = modeFromConfig(printerData.timelapseConfig);
     loadTimelapseVideos(printerData.printerId);
   }
+  maybeRevealFirmwareFromQuery();
 });
 
 // When navigating back to a cached detail page, refresh printer + jobs data.
@@ -2504,6 +2557,7 @@ onActivated(async () => {
       recordingMode.value = modeFromConfig(printerData.timelapseConfig);
       loadTimelapseVideos(printerData.printerId);
     }
+    maybeRevealFirmwareFromQuery();
   } else if (!loading.value) {
     // Same printer returning from navigation — light refresh (no stream interruption)
     printerStore.fetchPrinter(route.params.printerId).then((p) => {
@@ -3298,6 +3352,21 @@ function formatJobDate(iso) {
 /* ── Firmware action buttons ─────────────────────────────────────────── */
 .firmware-actions {
   border-top: 1px solid rgba(var(--v-border-color), 0.15);
+}
+
+/* Flash the OTA card when reached via the flash icon / ?firmware=1 deep-link. */
+.firmware-card--flash {
+  animation: firmware-card-flash 2s ease-out;
+}
+
+@keyframes firmware-card-flash {
+  0% { box-shadow: 0 0 0 0 rgba(var(--v-theme-info), 0.6); }
+  30% { box-shadow: 0 0 0 4px rgba(var(--v-theme-info), 0.35); }
+  100% { box-shadow: 0 0 0 0 rgba(var(--v-theme-info), 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .firmware-card--flash { animation: none; }
 }
 
 /* ── LED color input ─────────────────────────────────────────────────── */

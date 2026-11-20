@@ -115,6 +115,25 @@
           </template>
         </v-tooltip>
         <div class="d-flex ga-1">
+          <!-- Firmware update available → jump to the updater on the detail page -->
+          <v-tooltip
+            v-if="firmwareUpdate?.updateAvailable"
+            location="bottom"
+            :text="`Firmware ${firmwareUpdate.latestVersion} available (installed ${firmwareUpdate.currentVersion})`"
+          >
+            <template #activator="{ props: tip }">
+              <v-btn
+                v-bind="tip"
+                icon="mdi-cloud-download-outline"
+                size="x-small"
+                variant="text"
+                density="compact"
+                color="info"
+                class="firmware-update-btn"
+                @click.stop="$router.push(`/printers/${printer.printerId}?firmware=1`)"
+              />
+            </template>
+          </v-tooltip>
           <v-btn
             icon="mdi-sync"
             size="x-small"
@@ -252,6 +271,7 @@ import { ref, computed } from "vue";
 import { useRouter } from "vue-router";
 import PrinterStatusChip from "@/components/PrinterStatusChip.vue";
 import { useAuthStore } from "@/store/auth";
+import { usePrinterStore } from "@/store/printers";
 
 const props = defineProps({
   printer: { type: Object, required: true },
@@ -262,6 +282,12 @@ defineEmits(["edit", "sync"]);
 useRouter();
 
 const authStore = useAuthStore();
+const printerStore = usePrinterStore();
+
+// Firmware update availability, filled by PrintersView's fetchFirmwareUpdates().
+// Undefined until that resolves, which simply means no badge.
+const firmwareUpdate = computed(() => printerStore.firmwareUpdates[props.printer.printerId] ?? null);
+
 const cameraToken = computed(() => authStore.token);
 const cameraError = ref(false);
 const streamLive = ref(false); // true once the live MJPEG stream has rendered a frame
@@ -340,6 +366,20 @@ function remainingGrams(holder) {
 
 .printer-card:hover {
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.12) !important;
+}
+
+/* Update badge — a slow pulse so it reads as "new" without nagging. */
+.firmware-update-btn {
+  animation: firmware-pulse 2.4s ease-in-out infinite;
+}
+
+@keyframes firmware-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .firmware-update-btn { animation: none; }
 }
 
 /* ── Image area ─────────────────────────────────────────── */

@@ -86,23 +86,64 @@ function resourceAttributesFor(printer, config) {
   return attrs;
 }
 
-/**
- * Merge the backend's resource attributes into each resource block of an OTLP
- * payload. The firmware may send a minimal/empty resource; we fill it in so the
- * collector gets consistent, backend-authoritative attribution regardless of
- * what the firmware knows about itself. Firmware-provided keys are not
- * overwritten (backend adds only keys the block is missing).
- */
-function enrichResource(payload, blocksKey, printer, config) {
-  const blocks = Array.isArray(payload?.[blocksKey]) ? payload[blocksKey] : [];
-  const backendAttrs = resourceAttributesFor(printer, config);
-  for (const block of blocks) {
-    if (!block.resource) block.resource = {};
-    const existing = Array.isArray(block.resource.attributes) ? block.resource.attributes : [];
-    const have = new Set(existing.map((a) => a?.key));
-    block.resource.attributes = [...existing, ...backendAttrs.filter((a) => !have.has(a.key))];
+// Buddy log severity (1..5) → OTLP severityNumber + text.
+const SEVERITY = {
+  1: [5, 'DEBUG'], 2: [9, 'INFO'], 3: [13, 'WARN'], 4: [17, 'ERROR'], 5: [21, 'FATAL'],
+};
+
+// The firmware sends timestamps as milliseconds-since-boot (it has no wall
+// clock). Convert to absolute unix-nanos anchored on receive time: the newest
+// record in the batch maps to `now`, and older records keep their relative
+// offset. Good enough for log/metric ordering; observedTime is exact.
+function timestampMapper(records, tField) {
+  const nowNs = BigInt(Date.now()) * 1_000_000n;
+  const maxT = records.reduce((m, r) => Math.max(m, Number(r?.[tField]) || 0), 0);
+  return { nowNs, at: (t) => (nowNs - BigInt(Math.max(0, maxT - (Number(t) || 0))) * 1_000_000n).toString() };
+}
+
+/** Build an OTLP logs payload from the firmware's compact { logs:[{t,s,c,m}] }. */
+function buildOtlpLogs(printer, config, compact) {
+  const records = Array.isArray(compact?.logs) ? compact.logs : [];
+  const tm = timestampMapper(records, 't');
+  const logRecords = records.map((r) => {
+    const [severityNumber, severityText] = SEVERITY[r.s] || [0, ''];
+    return {
+      timeUnixNano: tm.at(r.t),
+      observedTimeUnixNano: tm.nowNs.toString(),
+      severityNumber,
+      severityText,
+      body: { stringValue: String(r.m ?? '') },
+      attributes: r.c ? [strAttr('log.component', r.c)] : [],
+    };
+  });
+  return {
+    resourceLogs: [{
+      resource: { attributes: resourceAttributesFor(printer, config) },
+      scopeLogs: [{ scope: { name: 'buddy' }, logRecords }],
+    }],
+  };
+}
+
+/** Build an OTLP metrics payload from the firmware's compact { metrics:[{t,n,v,i}] }. */
+function buildOtlpMetrics(printer, config, compact) {
+  const points = Array.isArray(compact?.metrics) ? compact.metrics : [];
+  const tm = timestampMapper(points, 't');
+  // One gauge per metric name, with all its data points.
+  const byName = new Map();
+  for (const p of points) {
+    const dp = p.i
+      ? { timeUnixNano: tm.at(p.t), asInt: String(Math.trunc(Number(p.v) || 0)) }
+      : { timeUnixNano: tm.at(p.t), asDouble: Number(p.v) || 0 };
+    if (!byName.has(p.n)) byName.set(p.n, []);
+    byName.get(p.n).push(dp);
   }
-  return payload;
+  const metrics = [...byName.entries()].map(([name, dataPoints]) => ({ name, gauge: { dataPoints } }));
+  return {
+    resourceMetrics: [{
+      resource: { attributes: resourceAttributesFor(printer, config) },
+      scopeMetrics: [{ scope: { name: 'buddy' }, metrics }],
+    }],
+  };
 }
 
 async function postToCollector(config, path, body) {
@@ -126,23 +167,27 @@ async function postToCollector(config, path, body) {
 }
 
 /**
- * Forward one OTLP payload from a printer to the collector. `kind` is 'logs' or
- * 'metrics'. Returns { forwarded: boolean, reason?: string }. Never throws for a
- * disabled/misconfigured relay — the printer should not be penalized for the
- * fleet's observability config; only genuine collector failures propagate.
+ * Forward one compact batch from a printer to the collector as OTLP. `kind` is
+ * 'logs' or 'metrics'; `compact` is the firmware's small payload
+ * ({ logs:[...] } / { metrics:[...] }). The backend builds the OTLP envelope and
+ * stamps resource attributes. Returns { forwarded: boolean, reason?: string };
+ * never throws for a disabled/misconfigured relay (the printer should not be
+ * penalized for the fleet's observability config) — only real collector
+ * failures propagate.
  */
-export async function forward(kind, printer, payload) {
+export async function forward(kind, printer, compact) {
   const config = await getConfig();
   if (!config?.enabled) return { forwarded: false, reason: 'disabled' };
   if (kind === 'logs' && config.logsEnabled === false) return { forwarded: false, reason: 'logs-disabled' };
   if (kind === 'metrics' && config.metricsEnabled === false) return { forwarded: false, reason: 'metrics-disabled' };
   if (!config.endpoint) return { forwarded: false, reason: 'no-endpoint' };
 
-  const blocksKey = kind === 'logs' ? 'resourceLogs' : 'resourceMetrics';
   const path = kind === 'logs' ? '/v1/logs' : '/v1/metrics';
-  const enriched = enrichResource(payload ?? {}, blocksKey, printer, config);
-  await postToCollector(config, path, enriched);
+  const otlp = kind === 'logs'
+    ? buildOtlpLogs(printer, config, compact)
+    : buildOtlpMetrics(printer, config, compact);
+  await postToCollector(config, path, otlp);
   return { forwarded: true };
 }
 
-export const __test = { resourceAttributesFor, enrichResource, otelPushCommand };
+export const __test = { resourceAttributesFor, buildOtlpLogs, buildOtlpMetrics, otelPushCommand };

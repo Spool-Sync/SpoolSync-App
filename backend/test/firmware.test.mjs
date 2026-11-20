@@ -41,6 +41,40 @@ test('orders versions newest-first and compares equality loosely', () => {
   assert.ok(!versionsEqual('6.5.3+177', '6.5.3+9'));
 });
 
+test('computeUpdateStatus badges only eligible, out-of-date printers', () => {
+  const { computeUpdateStatus } = fw;
+  const versions = [
+    { model: 'mk4', version: '6.5.7+207' },
+    { model: 'mk4', version: '6.5.7+208' }, // newest mk4
+    { model: 'xl', version: '6.4.2+206' },
+  ];
+  const printers = [
+    // out of date + custom firmware → badge
+    { printerId: 'a', connectMode: 'connect_server', connectionDetails: { printerModel: 'MK4', firmwareVersion: '6.5.7+207' } },
+    // already newest (loose equality: +208 vs +208) → no badge
+    { printerId: 'b', connectMode: 'connect_server', connectionDetails: { printerModel: 'MK4S', firmwareVersion: '6.5.7+208' } },
+    // out of date but stock firmware → not eligible, no badge
+    { printerId: 'c', connectMode: 'prusa_connect', connectionDetails: { printerModel: 'XL', firmwareVersion: '6.4.2+100' } },
+    // no version reported yet → never badged
+    { printerId: 'd', connectMode: 'connect_server', connectionDetails: { printerModel: 'XL' } },
+    // unknown model → no latest, no badge
+    { printerId: 'e', connectMode: 'connect_server', connectionDetails: { printerModel: 'WIDGET', firmwareVersion: '1.0.0' } },
+  ];
+  const live = new Set(['a']);
+  const status = computeUpdateStatus(printers, versions, (id) => live.has(id));
+
+  assert.equal(status.a.updateAvailable, true);
+  assert.equal(status.a.latestVersion, '6.5.7+208');
+  assert.equal(status.a.canUpdate, true); // eligible + live
+  assert.equal(status.b.updateAvailable, false);
+  assert.equal(status.b.canUpdate, false); // eligible but not live
+  assert.equal(status.c.updateAvailable, false); // stock firmware
+  assert.equal(status.c.canUpdate, false);
+  assert.equal(status.d.updateAvailable, false); // no current version
+  assert.equal(status.e.updateAvailable, false); // unknown model
+  assert.equal(status.e.latestVersion, null);
+});
+
 test('pushInlineFile streams a buffer over the websocket and resolves on completion', async () => {
   const printerId = 'test-printer';
   const sent = [];

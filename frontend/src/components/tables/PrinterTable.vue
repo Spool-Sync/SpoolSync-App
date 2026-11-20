@@ -10,6 +10,29 @@
     hover
     @click:row="(_event, { item }) => $router.push(`/printers/${item.printerId}`)"
   >
+    <template #item.name="{ item }">
+      <div class="d-flex align-center ga-2">
+        <span>{{ item.name }}</span>
+        <!-- Firmware update available. Lives in the Name column so it survives
+             the narrow-screen header set, which drops Type/Active Spool. -->
+        <v-tooltip
+          v-if="firmwareUpdates[item.printerId]?.updateAvailable"
+          location="bottom"
+          :text="`Firmware ${firmwareUpdates[item.printerId].latestVersion} available (installed ${firmwareUpdates[item.printerId].currentVersion})`"
+        >
+          <template #activator="{ props: tip }">
+            <v-icon
+              v-bind="tip"
+              icon="mdi-cloud-download-outline"
+              size="small"
+              color="info"
+              @click.stop="$router.push(`/printers/${item.printerId}?firmware=1`)"
+            />
+          </template>
+        </v-tooltip>
+      </div>
+    </template>
+
     <template #item.status="{ item }">
       <PrinterStatusChip :status="item.status" :printer-type="item.type" size="small" />
     </template>

@@ -104,12 +104,19 @@ const sortedPrinters = computed(() =>
   )
 );
 
-onMounted(() => printerStore.fetchPrinters());
+function refresh() {
+  printerStore.fetchPrinters();
+  // Independent of the list: backed by a 10-minute CDN manifest cache, and a
+  // failure here only costs the update badge.
+  printerStore.fetchFirmwareUpdates();
+}
+
+onMounted(refresh);
 
 // On return from a cached state, do a light refresh. The store is keyed by
 // printerId and cards are :key'd the same, so this reuses existing <img>
 // elements rather than recreating them — the streams keep running.
-onActivated(() => printerStore.fetchPrinters());
+onActivated(refresh);
 
 function openEdit(printer) {
   editingPrinter.value = printer;

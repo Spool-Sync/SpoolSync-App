@@ -108,9 +108,9 @@ router.get('/catalog/:brand/:material', async (req, res, next) => {
 });
 
 // ─── OpenTelemetry relay ─────────────────────────────────────────────────────
-// The firmware POSTs OTLP/JSON here over its existing SpoolSync link; the backend
-// stamps resource attributes and forwards to the configured collector. Body is a
-// standard OTLP payload: { resourceLogs: [...] } or { resourceMetrics: [...] }.
+// The firmware POSTs a COMPACT batch here over its existing SpoolSync link
+// ({ logs:[{t,s,c,m}] } or { metrics:[{t,n,v,i}] }); the backend builds the OTLP
+// envelope, stamps resource attributes, and forwards to the configured collector.
 // 202 = accepted (whether or not it was actually forwarded — a disabled relay is
 // not the printer's problem); 502 only when the collector itself failed, so the
 // firmware can back off. The printer treats OTEL as fire-and-forget either way.

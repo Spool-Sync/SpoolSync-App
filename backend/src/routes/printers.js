@@ -28,6 +28,8 @@ router.post('/', requirePermission('printers:create'), printerController.create)
 router.get('/', requirePermission('printers:view'), printerController.list);
 // Global timelapse listing (must be before /:printerId to avoid param collision)
 router.get('/timelapse', requirePermission('printers:view'), printerController.listAllTimelapses);
+// Fleet-wide firmware update status, keyed by printerId (before /:printerId, same reason)
+router.get('/firmware/updates', requirePermission('printers:view'), printerController.getFirmwareUpdates);
 router.get('/:printerId', requirePermission('printers:view'), printerController.getOne);
 router.put('/:printerId', requirePermission('printers:edit'), printerController.update);
 router.delete('/:printerId', requirePermission('printers:delete'), printerController.remove);
