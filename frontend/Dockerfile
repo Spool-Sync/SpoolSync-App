@@ -9,7 +9,7 @@ ARG APP_VERSION=dev
 ENV VITE_APP_VERSION=${APP_VERSION}
 RUN npm run build
 
-FROM nginx:alpine AS runner
+FROM nginx:1.31.9-alpine AS runner
 
 # Default backend hostname — override via BACKEND_HOST env var in k8s
 ENV BACKEND_HOST=backend
