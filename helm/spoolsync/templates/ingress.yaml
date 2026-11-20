@@ -1,0 +1,111 @@
+{{- if .Values.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "spoolsync.fullname" . }}
+  labels:
+    {{- include "spoolsync.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if .Values.ingress.tls }}
+  tls:
+    {{- toYaml .Values.ingress.tls | nindent 4 }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.host }}
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "spoolsync.fullname" . }}-backend
+                port:
+                  number: {{ .Values.service.backend.port }}
+          - path: /socket.io
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "spoolsync.fullname" . }}-backend
+                port:
+                  number: {{ .Values.service.backend.port }}
+          - path: /p/
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "spoolsync.fullname" . }}-backend
+                port:
+                  number: {{ .Values.service.backend.port }}
+          - path: /f/
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "spoolsync.fullname" . }}-backend
+                port:
+                  number: {{ .Values.service.backend.port }}
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "spoolsync.fullname" . }}-frontend
+                port:
+                  number: {{ .Values.service.frontend.port }}
+{{- end }}
+---
+{{- if .Values.cloudflareIngress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "spoolsync.fullname" . }}-cloudflare
+  labels:
+    {{- include "spoolsync.labels" . | nindent 4 }}
+  {{- with .Values.cloudflareIngress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  ingressClassName: {{ .Values.cloudflareIngress.className }}
+  rules:
+    - host: {{ .Values.cloudflareIngress.host }}
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "spoolsync.fullname" . }}-backend
+                port:
+                  number: {{ .Values.service.backend.port }}
+          - path: /socket.io
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "spoolsync.fullname" . }}-backend
+                port:
+                  number: {{ .Values.service.backend.port }}
+          - path: /p/
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "spoolsync.fullname" . }}-backend
+                port:
+                  number: {{ .Values.service.backend.port }}
+          - path: /f/
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "spoolsync.fullname" . }}-backend
+                port:
+                  number: {{ .Values.service.backend.port }}
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "spoolsync.fullname" . }}-frontend
+                port:
+                  number: {{ .Values.service.frontend.port }}
+{{- end }}

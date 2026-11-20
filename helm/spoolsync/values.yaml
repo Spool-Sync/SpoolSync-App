@@ -1,0 +1,102 @@
+replicaCount: 1
+
+backend:
+  image:
+    # Pull from the planet via the .k3s hostname rather than the in-cluster
+    # ClusterIP Service: kubelet resolves image references through the host's
+    # DNS, not the pod DNS, so *.svc.cluster.local isn't reachable. The
+    # tailnet-published registry.prague.k3s is resolvable on every node and
+    # routes via traefik to the planet pod. Anonymous (visibility=internal).
+    repository: registry.prague.k3s/spoolsync/backend
+    tag: latest
+    pullPolicy: Always
+  resources:
+    requests:
+      memory: "256Mi"
+      cpu: "100m"
+    limits:
+      memory: "512Mi"
+      cpu: "500m"
+  env:
+    NODE_ENV: production
+    JWT_EXPIRES_IN: 7d
+    PORT: "3000"
+
+frontend:
+  image:
+    repository: registry.prague.k3s/spoolsync/frontend
+    tag: latest
+    pullPolicy: Always
+  resources:
+    requests:
+      memory: "64Mi"
+      cpu: "50m"
+    limits:
+      memory: "128Mi"
+      cpu: "200m"
+
+valkey:
+  image:
+    repository: valkey/valkey
+    tag: "8-alpine"
+    pullPolicy: IfNotPresent
+  resources:
+    requests:
+      memory: "32Mi"
+      cpu: "25m"
+    limits:
+      memory: "128Mi"
+      cpu: "100m"
+
+postgresql:
+  enabled: false
+  auth:
+    database: spoolsync
+    username: spoolsync
+    password: ""  # Set via --set secrets.postgresPassword or secrets override
+  primary:
+    persistence:
+      enabled: true
+      size: 5Gi
+
+# Honex registry spoolsync/* repos are visibility=internal — kubelet pulls
+# anonymously from inside the cluster, no imagePullSecret needed.
+imagePullSecrets: []
+
+ingress:
+  enabled: true
+  className: traefik
+  annotations:
+    cert-manager.io/cluster-issuer: nodecert-intermediate-ca-issuer
+  host: spoolsync.prague.k3s
+  tls:
+    - secretName: spoolsync-tls
+      hosts:
+        - spoolsync.prague.k3s
+
+cloudflareIngress:
+  enabled: true
+  className: cloudflare-tunnel
+  annotations: {}
+  host: spoolsync.honex.life
+
+service:
+  backend:
+    type: ClusterIP
+    port: 3000
+  frontend:
+    type: ClusterIP
+    port: 80
+
+fileStorage:
+  mountPath: /app/files
+  persistence:
+    enabled: true
+    size: 10Gi
+    storageClass: ""   # Leave empty to use the cluster default
+
+secrets:
+  jwtSecret: ""          # Required: set via --set secrets.jwtSecret=...
+  postgresPassword: ""   # Used only when databaseUrl is not set
+  databaseUrl: ""        # Override full DATABASE_URL (use for external databases)
+  syslogHost: ""         # Optional: IP/hostname of the Loki/Alloy syslog receiver (UDP 13514)

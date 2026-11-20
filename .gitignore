@@ -38,7 +38,6 @@ backend/uploads/
 
 # Unpublished files
 firmware
-helm
 .claude
 deploy.sh
 website

@@ -1,0 +1,17 @@
+{{- if .Values.fileStorage.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "spoolsync.fullname" . }}-files
+  labels:
+    {{- include "spoolsync.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ .Values.fileStorage.persistence.size }}
+  {{- with .Values.fileStorage.persistence.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+{{- end }}
