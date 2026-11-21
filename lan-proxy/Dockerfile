@@ -1,5 +1,5 @@
 # SpoolSync LAN proxy — small, non-root image.
-FROM node:22-alpine
+FROM node:26-alpine
 
 # Tini for correct signal handling (clean shutdown of long-lived WS connections).
 RUN apk add --no-cache tini

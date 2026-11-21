@@ -52,7 +52,7 @@ variables:
 
 validate:backend:
   stage: validate
-  image: node:20-bookworm
+  image: node:26-bookworm
   tags: [hetzner-small]
   needs: []
   script:
@@ -63,7 +63,7 @@ validate:backend:
 
 validate:frontend:
   stage: validate
-  image: node:20-bookworm
+  image: node:26-bookworm
   tags: [hetzner-small]
   needs: []
   script:
