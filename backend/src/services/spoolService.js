@@ -1,6 +1,8 @@
 import { PrismaClient } from '@prisma/client';
 import { getIO } from '../websocket/index.js';
 import { notifyCatalogChanged } from './connectServerService.js';
+import { resolveInstanceUuid, normalizeUuid } from '../utils/openPrintTagUuid.js';
+import logger from '../middleware/logger.js';
 
 const prisma = new PrismaClient();
 
@@ -74,6 +76,7 @@ export async function create(data) {
       ...spoolData,
       filamentTypeId,
       nfcTagId: spoolData.nfcTagId?.toLowerCase() || null,
+      optInstanceUuid: resolveInstanceUuid(spoolData.optInstanceUuid, spoolData.nfcTagId),
       currentWeight_g: spoolData.currentWeight_g ?? spoolData.initialWeight_g,
     },
     include: spoolInclude,
@@ -244,6 +247,39 @@ export async function findByNfcTag(nfcTagId) {
   return prisma.spool.findUnique({ where: { nfcTagId }, include: spoolInclude });
 }
 
+/** The spool with this OpenPrintTag instance_uuid, as a Prusa printer reports it, or null. */
+export async function findByOptInstanceUuid(uuid) {
+  const optInstanceUuid = normalizeUuid(uuid);
+  if (!optInstanceUuid) return null;
+  return prisma.spool.findUnique({ where: { optInstanceUuid }, include: spoolInclude });
+}
+
+/**
+ * Fill optInstanceUuid for spools that have a chip UID but no instance_uuid
+ * yet, such as those added before the column existed. A tag that carries an
+ * explicit instance_uuid gets it only on its next ingest or link.
+ */
+export async function backfillOptInstanceUuids() {
+  const spools = await prisma.spool.findMany({
+    where: { optInstanceUuid: null, nfcTagId: { not: null } },
+    select: { spoolId: true, nfcTagId: true },
+  });
+  let filled = 0;
+  for (const { spoolId, nfcTagId } of spools) {
+    const optInstanceUuid = resolveInstanceUuid(null, nfcTagId);
+    if (!optInstanceUuid) continue;
+    try {
+      await prisma.spool.update({ where: { spoolId }, data: { optInstanceUuid } });
+      filled++;
+    } catch (err) {
+      // P2002: another spool already holds it (an explicit uuid that collides).
+      logger.warn(`[spools] instance_uuid backfill skipped spool ${spoolId}: ${err.code ?? err.message}`);
+    }
+  }
+  if (filled) logger.info(`[spools] backfilled the OpenPrintTag instance_uuid of ${filled} spool(s)`);
+  return filled;
+}
+
 export async function update(spoolId, data) {
   const {
     storageLocationId,
@@ -260,6 +296,13 @@ export async function update(spoolId, data) {
     : undefined;
 
   if ('nfcTagId' in spoolData) spoolData.nfcTagId = spoolData.nfcTagId?.toLowerCase() || null;
+  // A new tag replaces the instance_uuid; an explicit one falls back to the UID.
+  if ('optInstanceUuid' in spoolData || 'nfcTagId' in spoolData) {
+    const nfcTagId = 'nfcTagId' in spoolData
+      ? spoolData.nfcTagId
+      : (await prisma.spool.findUnique({ where: { spoolId }, select: { nfcTagId: true } }))?.nfcTagId;
+    spoolData.optInstanceUuid = resolveInstanceUuid(spoolData.optInstanceUuid, nfcTagId);
+  }
   await prisma.spool.update({ where: { spoolId }, data: spoolData });
 
   // storageLocationId === undefined means "not touched"; null means "clear"
@@ -487,10 +530,13 @@ export async function getUsageTrendByType(days = 30) {
   return Object.values(seriesMap);
 }
 
-export async function linkNfcTag(spoolId, nfcTagId) {
+export async function linkNfcTag(spoolId, nfcTagId, optInstanceUuid = null) {
   const spool = await prisma.spool.update({
     where: { spoolId },
-    data: { nfcTagId: nfcTagId?.toLowerCase() || null },
+    data: {
+      nfcTagId: nfcTagId?.toLowerCase() || null,
+      optInstanceUuid: resolveInstanceUuid(optInstanceUuid, nfcTagId),
+    },
     include: spoolInclude,
   });
   getIO()?.emit('spool:updated', spool);

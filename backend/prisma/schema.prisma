@@ -181,6 +181,9 @@ model Spool {
   dateAdded           DateTime    @default(now())
   currentLocationId   String?
   nfcTagId            String?     @unique
+  // OpenPrintTag instance_uuid: the tag's own, else derived from nfcTagId.
+  // Prusa printers and Prusa Connect identify a tagged spool by it.
+  optInstanceUuid     String?     @unique
   orderStatus         OrderStatus @default(IN_STOCK)
   status              SpoolStatus @default(ACTIVE)
   notes               String?

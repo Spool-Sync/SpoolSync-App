@@ -1078,6 +1078,10 @@ async function handleSubmit() {
     }
 
     payload.nfcTagId = payload.nfcTagId || null;
+    // The tag's own OpenPrintTag instance_uuid, if it carries one. Prusa printers report it.
+    if (props.openPrintTagData?.instanceUuid && !useManualFlow.value) {
+      payload.optInstanceUuid = props.openPrintTagData.instanceUuid;
+    }
     lastCreated.value = await spoolStore.createSpool(payload);
     emit('created', lastCreated.value);
 

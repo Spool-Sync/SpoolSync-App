@@ -85,7 +85,11 @@ export async function associateLocation(req, res, next) {
 
 export async function updateWeight(req, res, next) {
   try {
-    const spool = await spoolService.updateWeight(req.params.spoolId, req.body.weight_g);
+    // An integration names itself (e.g. "prusa-connect") so weight history shows where a reading came from.
+    const source = typeof req.body.source === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(req.body.source)
+      ? req.body.source
+      : 'scale';
+    const spool = await spoolService.updateWeight(req.params.spoolId, req.body.weight_g, source);
     res.json(spool);
   } catch (err) {
     next(err);
@@ -136,9 +140,19 @@ export async function findByNfcTag(req, res, next) {
   }
 }
 
+export async function findByOptInstanceUuid(req, res, next) {
+  try {
+    const spool = await spoolService.findByOptInstanceUuid(req.params.uuid);
+    if (!spool) return res.status(404).json({ message: 'No spool with that OpenPrintTag instance UUID' });
+    res.json(spool);
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function linkNfcTag(req, res, next) {
   try {
-    const spool = await spoolService.linkNfcTag(req.params.spoolId, req.body.nfcTagId);
+    const spool = await spoolService.linkNfcTag(req.params.spoolId, req.body.nfcTagId, req.body.optInstanceUuid);
     res.json(spool);
   } catch (err) {
     next(err);

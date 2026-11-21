@@ -12,6 +12,7 @@ router.get('/filters', requirePermission('spools:view'), spoolController.listFil
 router.get('/usage-trend', requirePermission('spools:view'), spoolController.getUsageTrend);
 router.get('/usage-trend-by-type', requirePermission('spools:view'), spoolController.getUsageTrendByType);
 router.get('/by-nfc/:nfcTagId', requirePermission('spools:view'), spoolController.findByNfcTag);
+router.get('/by-opt/:uuid', requirePermission('spools:view'), spoolController.findByOptInstanceUuid);
 router.get('/:spoolId', requirePermission('spools:view'), spoolController.getOne);
 router.get('/:spoolId/history', requirePermission('spools:view'), spoolController.getHistory);
 router.put('/:spoolId', requirePermission('spools:edit'), spoolController.update);

@@ -25,6 +25,13 @@ function bytesToHex(bytes) {
     .join('');
 }
 
+/** 16 CBOR bytes → canonical lowercase UUID string, or null. */
+function bytesToUuid(bytes) {
+  if (!bytes || bytes.length !== 16) return null;
+  const h = Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
 /** Get a field from a decoded CBOR map (plain object or Map). */
 function get(map, key) {
   if (!map) return undefined;
@@ -33,6 +40,8 @@ function get(map, key) {
 }
 
 function extractFields(main, aux) {
+  // instance_uuid (key 0) is optional; when absent the backend derives it from the chip UID.
+  const instanceUuid = bytesToUuid(get(main, 0));
   const brand        = get(main, 11) ?? null;   // brand_name
   const name         = get(main, 10) ?? null;   // material_name (e.g. "PLA Galaxy Black")
   const matTypeKey   = get(main, 9);
@@ -64,6 +73,7 @@ function extractFields(main, aux) {
     : nettoWeight_g;
 
   return {
+    instanceUuid,
     brand,
     name,
     material,
