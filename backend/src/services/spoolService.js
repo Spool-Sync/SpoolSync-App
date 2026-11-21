@@ -116,7 +116,7 @@ function hexToHue(hex) {
   return h < 0 ? h + 360 : h;
 }
 
-export async function list({ locationId, printerId, orderStatus, search, material, color, includeSpent, page, pageSize, sortBy, sortOrder, groupBy } = {}) {
+export async function list({ locationId, printerId, orderStatus, search, material, color, includeSpent, archived, filamentTypeId, page, pageSize, sortBy, sortOrder, groupBy } = {}) {
   const pg = parseInt(page) || 1;
   const ps = Math.min(parseInt(pageSize) || 25, 200);
 
@@ -131,6 +131,11 @@ export async function list({ locationId, printerId, orderStatus, search, materia
     ...(printerId && { spoolHolder: { attachedPrinterId: printerId } }),
     ...(includeSpent !== 'true' && includeSpent !== true && { status: { not: 'SPENT' } }),
     ...(orderStatus && { orderStatus }),
+    // archived: 'true' lists only archived spools, 'false' leaves them out,
+    // absent lists both (what callers got before archiving existed).
+    ...((archived === 'true' || archived === true) && { archivedAt: { not: null } }),
+    ...((archived === 'false' || archived === false) && { archivedAt: null }),
+    ...(filamentTypeId && { filamentTypeId }),
     ...(locationId && { storageLocations: { some: { storageLocationId: locationId } } }),
     ...(Object.keys(filamentTypeFilter).length && { filamentType: filamentTypeFilter }),
     ...(search && {
@@ -302,6 +307,12 @@ export async function update(spoolId, data) {
       ? spoolData.nfcTagId
       : (await prisma.spool.findUnique({ where: { spoolId }, select: { nfcTagId: true } }))?.nfcTagId;
     spoolData.optInstanceUuid = resolveInstanceUuid(spoolData.optInstanceUuid, nfcTagId);
+  }
+  // Unarchiving (archivedAt: null) clears the reason and the note with it.
+  if ('archivedAt' in spoolData && !spoolData.archivedAt) {
+    spoolData.archivedAt = null;
+    spoolData.archiveReason = null;
+    spoolData.archiveNote = null;
   }
   await prisma.spool.update({ where: { spoolId }, data: spoolData });
 

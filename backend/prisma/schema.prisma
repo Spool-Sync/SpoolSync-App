@@ -161,6 +161,10 @@ model FilamentType {
   bedTempMax     Int?
   reorderThreshold_g Float?
   sourceApiId       String?
+  // OpenPrintTag material uuid, for a type imported from the OpenPrintTag
+  // database or read off a tag. Prusa printers and Prusa Connect name a
+  // material by it.
+  optMaterialUuid   String?  @unique
   custom         Boolean  @default(false)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
@@ -187,6 +191,11 @@ model Spool {
   orderStatus         OrderStatus @default(IN_STOCK)
   status              SpoolStatus @default(ACTIVE)
   notes               String?
+  // Archived: used up, lost or spoiled. It stays listed, marked archived,
+  // and leaves stock totals. Unarchiving clears the reason and the note.
+  archivedAt          DateTime?
+  archiveReason       String?
+  archiveNote         String?
   createdAt           DateTime    @default(now())
   updatedAt           DateTime    @updatedAt
 
