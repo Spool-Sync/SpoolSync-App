@@ -61,6 +61,14 @@ export async function listTokens(userId = null) {
   });
 }
 
+/** One token by its DB ID, without its hash, or null. */
+export async function getToken(tokenId) {
+  return prisma.apiToken.findUnique({
+    where: { tokenId },
+    select: { tokenId: true, name: true, prefix: true, permissions: true, userId: true },
+  });
+}
+
 /** Delete (revoke) a token by its DB ID. */
 export async function deleteToken(tokenId) {
   await prisma.apiToken.delete({ where: { tokenId } });

@@ -127,6 +127,7 @@
                 <tr>
                   <th>Name</th>
                   <th>Prefix</th>
+                  <th>Permissions</th>
                   <th>Last Used</th>
                   <th></th>
                 </tr>
@@ -135,6 +136,9 @@
                 <tr v-for="t in apiTokens" :key="t.tokenId">
                   <td class="text-body-2">{{ t.name }}</td>
                   <td><code class="text-caption">{{ t.prefix }}…</code></td>
+                  <td class="text-caption text-medium-emphasis">
+                    {{ t.permissions?.length ? t.permissions.join(', ') : 'none' }}
+                  </td>
                   <td class="text-body-2 text-medium-emphasis">{{ t.lastUsedAt ? new Date(t.lastUsedAt).toLocaleDateString() : 'Never' }}</td>
                   <td class="text-right">
                     <v-btn
@@ -334,7 +338,7 @@
   </div>
 
   <!-- Create API Token dialog -->
-  <v-dialog v-model="showCreateTokenDialog" max-width="480" @after-leave="newTokenName = ''; createdTokenValue = null">
+  <v-dialog v-model="showCreateTokenDialog" max-width="560" scrollable @after-leave="resetTokenDialog">
     <v-card rounded="xl">
       <v-card-title class="pa-4 pb-2 d-flex align-center gap-2">
         <v-icon color="primary">mdi-key-plus</v-icon>
@@ -351,6 +355,44 @@
           autofocus
           @keydown.enter="createToken"
         />
+
+        <div class="d-flex align-center flex-wrap gap-2 mb-2">
+          <span class="text-subtitle-2">Permissions</span>
+          <v-spacer />
+          <v-chip
+            v-for="preset in tokenPresets"
+            :key="preset.label"
+            size="small"
+            variant="tonal"
+            prepend-icon="mdi-auto-fix"
+            @click="applyTokenPreset(preset)"
+          >
+            {{ preset.label }}
+          </v-chip>
+        </div>
+        <p class="text-caption text-medium-emphasis mb-2">
+          A token can do only what it is given here, and you can give only what your own role allows.
+        </p>
+
+        <div v-for="g in permissionGroups" :key="g.group" class="mb-2">
+          <div class="text-body-2 font-weight-medium">{{ g.label }}</div>
+          <div class="d-flex flex-wrap">
+            <v-checkbox
+              v-for="p in g.permissions"
+              :key="p"
+              v-model="newTokenPermissions"
+              :value="p"
+              :label="p.split(':')[1]"
+              :disabled="!mayGrant(p)"
+              density="compact"
+              hide-details
+              class="mr-3"
+            />
+          </div>
+        </div>
+        <v-alert v-if="!newTokenPermissions.length" type="warning" variant="tonal" density="compact" class="mt-2">
+          A token with no permissions is refused on every request.
+        </v-alert>
       </v-card-text>
 
       <v-card-text v-else>
@@ -443,6 +485,35 @@ const newTokenName = ref('');
 const createdTokenValue = ref(null);
 const creatingToken = ref(false);
 const tokenCopied = ref(false);
+const newTokenPermissions = ref([]);
+const permissionGroups = ref([]);
+
+// What a token for a known integration needs. The Prusa Connect module reads
+// and edits spools, adds untagged and unknown-tag spools, and reads filament types.
+const tokenPresets = [
+  {
+    label: 'Prusa Connect',
+    name: 'Prusa Connect',
+    permissions: ['spools:view', 'spools:edit', 'spools:create', 'filament_types:view'],
+  },
+];
+
+// The server refuses a permission the creator does not hold; the dialog
+// greys it out first. A super-admin holds every permission.
+function mayGrant(permission) {
+  return authStore.hasPermission(permission);
+}
+
+function applyTokenPreset(preset) {
+  if (!newTokenName.value.trim()) newTokenName.value = preset.name;
+  newTokenPermissions.value = preset.permissions.filter(mayGrant);
+}
+
+function resetTokenDialog() {
+  newTokenName.value = '';
+  newTokenPermissions.value = [];
+  createdTokenValue.value = null;
+}
 
 async function loadTokens() {
   try {
@@ -453,16 +524,28 @@ async function loadTokens() {
   }
 }
 
+async function loadPermissionGroups() {
+  try {
+    const { data } = await apiClient.get('/roles/permissions');
+    permissionGroups.value = data;
+  } catch {
+    // non-fatal — the dialog then offers only the presets
+  }
+}
+
 async function createToken() {
   if (!newTokenName.value.trim() || creatingToken.value) return;
   creatingToken.value = true;
   try {
-    const { data } = await apiClient.post('/api-tokens', { name: newTokenName.value.trim() });
+    const { data } = await apiClient.post('/api-tokens', {
+      name: newTokenName.value.trim(),
+      permissions: newTokenPermissions.value,
+    });
     createdTokenValue.value = data.token;
     await loadTokens();
-  } catch {
-    uiStore.notify({ message: 'Failed to create token', type: 'error' });
-    showCreateTokenDialog.value = false;
+  } catch (err) {
+    const message = err?.response?.data?.message ?? 'Failed to create token';
+    uiStore.notify({ message, type: 'error' });
   } finally {
     creatingToken.value = false;
   }
@@ -510,6 +593,7 @@ function copyCallbackUrl() {
 onMounted(async () => {
   esp32Store.fetchDevices();
   loadTokens();
+  loadPermissionGroups();
 
   fetch('/api/version').then(r => r.json()).then(data => {
     backendVersion.value = data.version || 'dev';
