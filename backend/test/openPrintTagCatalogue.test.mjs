@@ -87,7 +87,7 @@ test('a second import updates the type it made, by its material uuid', async () 
   const stored = rows.get('9cdbd0c5-9e5b-5a3f-8a41-3c5d0e28c3a1');
   assert.equal(stored.custom, false);
   assert.equal(stored.spoolWeight_g, 193);
-  assert.equal('netWeight_g' in stored, false, 'netWeight is not a filament type column');
+  assert.equal(stored.netWeight_g, 1000, 'the package nominal net weight is kept');
 });
 
 test('resin (class SLA) is left out, FFF and unclassed kept', () => {

@@ -155,6 +155,9 @@ model FilamentType {
   diameter_mm       Float    @default(1.75)
   density_g_cm3     Float?
   spoolWeight_g     Float    @default(200)
+  // The filament a new spool of it holds, in grams: the OpenPrintTag
+  // package's nominal_netto_full_weight. Null when unknown.
+  netWeight_g       Float?
   nozzleTempMin  Int?
   nozzleTempMax  Int?
   bedTempMin     Int?

@@ -174,7 +174,7 @@ export async function upsertMaterials(rows, db = prisma) {
   let imported = 0;
   let updated = 0;
   for (const r of rows) {
-    const { netWeight_g: _net, spoolWeight_g, ...fields } = r;
+    const { spoolWeight_g, ...fields } = r;
     const data = { ...fields, ...(spoolWeight_g != null && { spoolWeight_g }), custom: false };
     const existing = await db.filamentType.findUnique({ where: { optMaterialUuid: r.optMaterialUuid }, select: { filamentTypeId: true } });
     if (existing) {
