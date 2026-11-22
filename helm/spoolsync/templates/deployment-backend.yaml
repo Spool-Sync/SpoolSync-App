@@ -33,6 +33,8 @@ spec:
               value: {{ .Values.backend.env.NODE_ENV | quote }}
             - name: PORT
               value: {{ .Values.backend.env.PORT | quote }}
+            - name: NODE_OPTIONS
+              value: {{ .Values.backend.env.NODE_OPTIONS | quote }}
             - name: JWT_EXPIRES_IN
               value: {{ .Values.backend.env.JWT_EXPIRES_IN | quote }}
             - name: JWT_SECRET

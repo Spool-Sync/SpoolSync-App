@@ -12,13 +12,17 @@ backend:
     pullPolicy: Always
   resources:
     requests:
-      memory: "256Mi"
+      memory: "384Mi"
       cpu: "100m"
     limits:
-      memory: "512Mi"
+      # The OpenPrintTag catalogue import holds the unzipped database while it
+      # parses it; at 512Mi (a 256 MB heap) it ran the process out of memory.
+      memory: "1Gi"
       cpu: "500m"
   env:
     NODE_ENV: production
+    # The V8 heap, sized under the memory limit.
+    NODE_OPTIONS: "--max-old-space-size=768"
     JWT_EXPIRES_IN: 7d
     PORT: "3000"
 

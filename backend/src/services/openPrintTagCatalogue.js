@@ -203,8 +203,9 @@ export function start({ url = process.env.OPT_CATALOGUE_URL || DEFAULT_URL, fetc
       if (!res.ok) throw new Error(`the catalogue download answered ${res.status}`);
       const declared = Number(res.headers.get('content-length') || 0);
       if (declared > MAX_ZIP_BYTES) throw new Error('the catalogue is larger than 64 MiB');
-      const bytes = Buffer.from(await res.arrayBuffer());
-      const { materials, skipped } = readCatalogue(bytes);
+      // The bytes and the unpacked ZIP go out of scope before the writes, so
+      // they can be collected while the 16 000 rows are upserted.
+      const { materials, skipped } = readCatalogue(Buffer.from(await res.arrayBuffer()));
       const { imported, updated } = await upsertMaterials(materials);
       state = { ...state, state: 'idle', finished_at: new Date().toISOString(), imported, updated, skipped };
       logger.info(`[openprinttag] catalogue imported: ${imported} new, ${updated} updated, ${skipped} skipped`);
