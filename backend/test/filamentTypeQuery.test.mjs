@@ -13,10 +13,11 @@ test('no filters: every type, by name, 50 from the start', () => {
 
 test('search, brand, material and source combine', () => {
   const q = pageQuery({ search: ' galaxy ', brand: 'Prusament', material: 'pla', source: 'openprinttag' });
-  assert.equal(q.where.AND.length, 4);
+  assert.equal(q.where.AND.length, 5);
   assert.deepEqual(q.where.AND[0].OR[0], { name: { contains: 'galaxy', mode: 'insensitive' } });
   assert.deepEqual(q.where.AND[1], { brand: { equals: 'Prusament', mode: 'insensitive' } });
   assert.deepEqual(q.where.AND[3], { optMaterialUuid: { not: null } });
+  assert.deepEqual(q.where.AND[4], { custom: false }, 'a custom stand-in that names a tag is not the catalogue');
 });
 
 test('ids and exclude take comma lists', () => {

@@ -59,7 +59,10 @@ export function hexOf(rgba) {
  * @param {Buffer} zipBytes
  * @returns {{ brands: object[], materials: object[], skipped: number }}
  */
-export function readCatalogue(zipBytes) {
+/** Files parsed between two yields to the event loop. */
+const YIELD_EVERY = 200;
+
+export async function readCatalogue(zipBytes) {
   if (zipBytes.length > MAX_ZIP_BYTES) throw new Error('the catalogue is larger than 64 MiB');
   const zip = new AdmZip(zipBytes);
   const entries = zip.getEntries();
@@ -75,7 +78,11 @@ export function readCatalogue(zipBytes) {
   let skipped = 0;
   let total = 0;
 
+  let seen = 0;
   for (const e of entries) {
+    // 16 000 YAML files parsed in one go held every request for seconds, so
+    // a request in the meantime timed out. Each batch lets them through.
+    if (++seen % YIELD_EVERY === 0) await new Promise((resolve) => setImmediate(resolve));
     if (e.isDirectory || !e.entryName.startsWith(`${top}data/`) || !e.entryName.endsWith('.yaml')) continue;
     const rest = e.entryName.slice(`${top}data/`.length);
     const folder = rest.split('/')[0];
@@ -169,23 +176,39 @@ export function status() {
   return { ...state };
 }
 
-/** Upserts the rows by optMaterialUuid. Exported for the tests' fake prisma. */
+/** Rows written per batch: one createMany, or one transaction of updates. */
+const BATCH = 500;
+
+/**
+ * Upserts the rows by optMaterialUuid. Exported for the tests' fake prisma.
+ *
+ * The uuids SpoolSync holds are read once; new rows go in with createMany and
+ * the rest are updated in transactions of BATCH. Row by row it took two round
+ * trips per material, about 35 minutes for the catalogue against a remote
+ * database. A type made from a tag before the catalogue held its material
+ * carries the uuid already, so it is updated into the real one here.
+ */
 export async function upsertMaterials(rows, db = prisma) {
-  let imported = 0;
-  let updated = 0;
+  const held = new Set(
+    (await db.filamentType.findMany({ where: { optMaterialUuid: { not: null } }, select: { optMaterialUuid: true } }))
+      .map((r) => r.optMaterialUuid),
+  );
+  const fresh = [];
+  const known = [];
   for (const r of rows) {
     const { spoolWeight_g, ...fields } = r;
     const data = { ...fields, ...(spoolWeight_g != null && { spoolWeight_g }), custom: false };
-    const existing = await db.filamentType.findUnique({ where: { optMaterialUuid: r.optMaterialUuid }, select: { filamentTypeId: true } });
-    if (existing) {
-      await db.filamentType.update({ where: { optMaterialUuid: r.optMaterialUuid }, data });
-      updated++;
-    } else {
-      await db.filamentType.create({ data });
-      imported++;
-    }
+    (held.has(r.optMaterialUuid) ? known : fresh).push(data);
+    held.add(r.optMaterialUuid);
   }
-  return { imported, updated };
+  for (let i = 0; i < fresh.length; i += BATCH) {
+    await db.filamentType.createMany({ data: fresh.slice(i, i + BATCH), skipDuplicates: true });
+  }
+  for (let i = 0; i < known.length; i += BATCH) {
+    await db.$transaction(known.slice(i, i + BATCH).map((data) =>
+      db.filamentType.update({ where: { optMaterialUuid: data.optMaterialUuid }, data })));
+  }
+  return { imported: fresh.length, updated: known.length };
 }
 
 /**
@@ -205,7 +228,7 @@ export function start({ url = process.env.OPT_CATALOGUE_URL || DEFAULT_URL, fetc
       if (declared > MAX_ZIP_BYTES) throw new Error('the catalogue is larger than 64 MiB');
       // The bytes and the unpacked ZIP go out of scope before the writes, so
       // they can be collected while the 16 000 rows are upserted.
-      const { materials, skipped } = readCatalogue(Buffer.from(await res.arrayBuffer()));
+      const { materials, skipped } = await readCatalogue(Buffer.from(await res.arrayBuffer()));
       const { imported, updated } = await upsertMaterials(materials);
       state = { ...state, state: 'idle', finished_at: new Date().toISOString(), imported, updated, skipped };
       logger.info(`[openprinttag] catalogue imported: ${imported} new, ${updated} updated, ${skipped} skipped`);

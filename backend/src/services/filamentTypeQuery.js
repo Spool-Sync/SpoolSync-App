@@ -19,7 +19,10 @@ const ids = (v) => (typeof v === 'string' && v ? v.split(',').map((s) => s.trim(
  * search   name, brand or material contain it (case-insensitive)
  * brand    the brand is it (case-insensitive)
  * material the material is it (case-insensitive)
- * source   openprinttag (has optMaterialUuid) | custom | catalogue (not custom)
+ * source   openprinttag (imported from the OpenPrintTag database: has an
+ *          optMaterialUuid and is not custom; a custom type can carry the
+ *          uuid of a tag the database does not hold yet) | custom |
+ *          catalogue (not custom)
  * ids      only these filamentTypeIds (comma-separated)
  * exclude  not these filamentTypeIds (comma-separated)
  * orderBy  name | brand | material, then name; desc=true reverses
@@ -39,7 +42,7 @@ export function pageQuery(q = {}) {
   }
   if (q.brand) and.push({ brand: { equals: String(q.brand), mode: 'insensitive' } });
   if (q.material) and.push({ material: { equals: String(q.material), mode: 'insensitive' } });
-  if (q.source === 'openprinttag') and.push({ optMaterialUuid: { not: null } });
+  if (q.source === 'openprinttag') and.push({ optMaterialUuid: { not: null } }, { custom: false });
   if (q.source === 'custom') and.push({ custom: true });
   if (q.source === 'catalogue') and.push({ custom: false });
   const only = ids(q.ids);

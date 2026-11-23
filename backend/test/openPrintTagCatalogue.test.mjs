@@ -35,8 +35,8 @@ const files = {
   'README.yaml': 'ignored: true\n',
 };
 
-test('reads materials with their brand, colour, temperatures, package and spool', () => {
-  const { materials, skipped } = readCatalogue(catalogue(files));
+test('reads materials with their brand, colour, temperatures, package and spool', async () => {
+  const { materials, skipped } = await readCatalogue(catalogue(files));
   const galaxy = materials.find((m) => m.name === 'PLA Galaxy Black');
   assert.deepEqual(galaxy, {
     optMaterialUuid: '9cdbd0c5-9e5b-5a3f-8a41-3c5d0e28c3a1',
@@ -47,8 +47,8 @@ test('reads materials with their brand, colour, temperatures, package and spool'
   assert.equal(skipped, 1, 'the YAML that does not parse is skipped');
 });
 
-test('derives a missing material uuid from its brand uuid and name, as the spec says', () => {
-  const { materials } = readCatalogue(catalogue(files));
+test('derives a missing material uuid from its brand uuid and name, as the spec says', async () => {
+  const { materials } = await readCatalogue(catalogue(files));
   const brandUuid = uuid5('5269dfb7-1559-440a-85be-aba5f3eff2d2', Buffer.from('Acme'));
   const want = uuid5('616fc86d-7d99-4953-96c7-46d2836b9be9',
     Buffer.concat([Buffer.from(brandUuid.replace(/-/g, ''), 'hex'), Buffer.from('PETG Blue')]));
@@ -59,10 +59,10 @@ test('derives a missing material uuid from its brand uuid and name, as the spec 
   assert.equal(petg.spoolWeight_g, null);
 });
 
-test('refuses a ZIP that is not the OpenPrintTag database', () => {
+test('refuses a ZIP that is not the OpenPrintTag database', async () => {
   const zip = new AdmZip();
   zip.addFile('something/else.txt', Buffer.from('hi'));
-  assert.throws(() => readCatalogue(zip.toBuffer()), /data\/manifest\.yaml/);
+  await assert.rejects(readCatalogue(zip.toBuffer()), /data\/manifest\.yaml/);
 });
 
 test('colour: #rrggbbaa and #rrggbb become #rrggbb, anything else none', () => {
@@ -76,13 +76,16 @@ test('a second import updates the type it made, by its material uuid', async () 
   const rows = new Map();
   const db = {
     filamentType: {
-      findUnique: async ({ where }) => (rows.has(where.optMaterialUuid) ? { filamentTypeId: 'x' } : null),
-      create: async ({ data }) => rows.set(data.optMaterialUuid, data),
+      findMany: async () => [...rows.keys()].map((optMaterialUuid) => ({ optMaterialUuid })),
+      createMany: async ({ data }) => data.forEach((d) => rows.set(d.optMaterialUuid, d)),
       update: async ({ where, data }) => rows.set(where.optMaterialUuid, { ...rows.get(where.optMaterialUuid), ...data }),
     },
+    $transaction: async (ops) => Promise.all(ops),
   };
-  const { materials } = readCatalogue(catalogue(files));
-  assert.deepEqual(await upsertMaterials(materials, db), { imported: 2, updated: 0 });
+  // A type made from a tag before the catalogue held it becomes the real one.
+  rows.set('9cdbd0c5-9e5b-5a3f-8a41-3c5d0e28c3a1', { name: 'PLA', brand: '', custom: true });
+  const { materials } = await readCatalogue(catalogue(files));
+  assert.deepEqual(await upsertMaterials(materials, db), { imported: 1, updated: 1 });
   assert.deepEqual(await upsertMaterials(materials, db), { imported: 0, updated: 2 });
   const stored = rows.get('9cdbd0c5-9e5b-5a3f-8a41-3c5d0e28c3a1');
   assert.equal(stored.custom, false);
@@ -90,8 +93,8 @@ test('a second import updates the type it made, by its material uuid', async () 
   assert.equal(stored.netWeight_g, 1000, 'the package nominal net weight is kept');
 });
 
-test('resin (class SLA) is left out, FFF and unclassed kept', () => {
-  const { materials } = readCatalogue(catalogue({
+test('resin (class SLA) is left out, FFF and unclassed kept', async () => {
+  const { materials } = await readCatalogue(catalogue({
     ...files,
     'materials/prusament/resin.yaml': 'uuid: 11111111-2222-5333-8444-555555555555\nslug: r\nbrand: { slug: prusament }\nname: Resin Black\nclass: SLA\n',
     'materials/prusament/fff.yaml': 'uuid: 11111111-2222-5333-8444-666666666666\nslug: f\nbrand: { slug: prusament }\nname: PETG Orange\nclass: FFF\ntype: PETG\n',
