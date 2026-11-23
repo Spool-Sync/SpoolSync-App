@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import * as printerController from '../controllers/printerController.js';
+import * as connectSync from '../services/connectSync.js';
 import { authenticate, authenticateQuery, requirePermission } from '../middleware/auth.js';
 
 const upload = multer({
@@ -25,6 +26,21 @@ router.get('/:printerId/timelapse/:jobId/:filename', authenticateQuery, printerC
 router.use(authenticate);
 
 router.post('/', requirePermission('printers:create'), printerController.create);
+// Prusa Connect's SpoolSync module reports the printers it follows: status,
+// job, and the spool in each slot. See services/connectSync.js.
+router.post('/connect-sync', requirePermission('printers:edit'), async (req, res, next) => {
+  try {
+    const printers = req.body?.printers;
+    if (!Array.isArray(printers) || printers.length > 200) {
+      return res.status(400).json({ message: 'printers is a list of at most 200' });
+    }
+    for (const p of printers) {
+      const why = connectSync.invalid(p);
+      if (why) return res.status(400).json({ message: why });
+    }
+    res.json({ printers: await connectSync.sync(printers) });
+  } catch (err) { next(err); }
+});
 router.get('/', requirePermission('printers:view'), printerController.list);
 // Global timelapse listing (must be before /:printerId to avoid param collision)
 router.get('/timelapse', requirePermission('printers:view'), printerController.listAllTimelapses);

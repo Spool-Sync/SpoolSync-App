@@ -70,9 +70,10 @@ export async function remove(printerId) {
 export async function syncStatus(printerId) {
   let printer = await getById(printerId);
 
-  // Push-mode printers (connect_server) report their own status via /p/telemetry.
+  // Push-mode printers report their own status: connect_server via /p/telemetry,
+  // prusa_connect through Prusa Connect's module (services/connectSync.js).
   // Nothing to poll — return the current record so the polling loop can run staleness checks.
-  if (printer.connectMode === 'connect_server') {
+  if (printer.connectMode === 'connect_server' || printer.connectMode === 'prusa_connect') {
     return printer;
   }
 

@@ -488,13 +488,19 @@ const tokenCopied = ref(false);
 const newTokenPermissions = ref([]);
 const permissionGroups = ref([]);
 
-// What a token for a known integration needs. The Prusa Connect module reads
-// and edits spools, adds untagged and unknown-tag spools, and reads filament types.
+// What a token for a known integration needs. The Prusa Connect module keeps
+// the inventory (spools, filament types, locations) and reports the printers
+// it follows, with the spool in each slot.
 const tokenPresets = [
   {
     label: 'Prusa Connect',
     name: 'Prusa Connect',
-    permissions: ['spools:view', 'spools:edit', 'spools:create', 'filament_types:view'],
+    permissions: [
+      'spools:view', 'spools:create', 'spools:edit', 'spools:delete',
+      'filament_types:view', 'filament_types:create', 'filament_types:edit', 'filament_types:delete',
+      'storage:view', 'storage:create', 'storage:edit', 'storage:delete',
+      'printers:view', 'printers:edit',
+    ],
   },
 ];
 
