@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { getIO } from '../websocket/index.js';
+import { notifyConnectSync } from '../websocket/connectSyncHub.js';
 import * as integrationService from './integrationService.js';
 import { updateWeight } from './spoolService.js';
 import * as recordingService from './recordingService.js';
@@ -347,6 +348,9 @@ export async function assignSpoolToHolder(spoolHolderId, spoolId, force = false)
     data: { associatedSpoolId: spoolId },
   });
 
+  // A Connect module has to put the spool on its tool too.
+  notifyConnectSync();
+
   const updated = await getById(holder.attachedPrinterId);
   getIO()?.emit('printer:updated', updated);
 
@@ -411,6 +415,9 @@ export async function removeSpoolFromHolder(spoolHolderId, force = false) {
     where: { spoolHolderId },
     data: { associatedSpoolId: null },
   });
+
+  // A Connect module has to take the spool off its tool too.
+  notifyConnectSync();
 
   const printer = await getById(holder.attachedPrinterId);
   getIO()?.emit('printer:updated', printer);

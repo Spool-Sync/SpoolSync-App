@@ -41,6 +41,13 @@ router.post('/connect-sync', requirePermission('printers:edit'), async (req, res
     res.json({ printers: await connectSync.sync(printers) });
   } catch (err) { next(err); }
 });
+// The same snapshot the module's WebSocket pushes, for a reconnect or a client
+// that cannot hold a socket. See src/websocket/connectSyncWs.js.
+router.get('/connect-sync/state', requirePermission('printers:view'), async (req, res, next) => {
+  try {
+    res.json(await connectSync.state());
+  } catch (err) { next(err); }
+});
 router.get('/', requirePermission('printers:view'), printerController.list);
 // Global timelapse listing (must be before /:printerId to avoid param collision)
 router.get('/timelapse', requirePermission('printers:view'), printerController.listAllTimelapses);

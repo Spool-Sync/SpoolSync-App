@@ -3,7 +3,7 @@
   "displayName": "Prusa Connect Local",
   "id": "prusa_connect_local",
   "version": "1.0.0",
-  "description": "Printers followed by a self-hosted Prusa Connect. Its SpoolSync extension pushes every printer it follows: status, job, and the spool in each slot. SpoolSync makes and updates these printers from that push; it does not poll them or send them commands.",
+  "description": "Printers followed by a self-hosted Prusa Connect. Its SpoolSync extension pushes every printer it follows: status, job, and the spool in each slot. SpoolSync makes and updates these printers from that push; it does not poll them or send them commands. A spool assigned to a slot or a weight corrected here is sent back to the extension, which puts it on the printer's tool.",
   "poll_mode": "push",
   "api": {
     "base_url": null,

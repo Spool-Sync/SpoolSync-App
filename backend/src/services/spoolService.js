@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { getIO } from '../websocket/index.js';
+import { notifyConnectSync } from '../websocket/connectSyncHub.js';
 import { notifyCatalogChanged } from './connectServerService.js';
 import { resolveInstanceUuid, normalizeUuid } from '../utils/openPrintTagUuid.js';
 import logger from '../middleware/logger.js';
@@ -348,6 +349,7 @@ export async function update(spoolId, data) {
   // Emit once after all DB changes so WS carries the complete, up-to-date record
   const final = await getById(spoolId);
   getIO()?.emit('spool:update', final);
+  notifyConnectSync(); // its weight, status or archive state may be on a Connect tool
   pingCatalog(); // type/color/brand may have changed
   return final;
 }
@@ -361,6 +363,7 @@ export async function remove(spoolId) {
     prisma.spool.delete({ where: { spoolId } }),
   ]);
   getIO()?.emit('spool:deleted', { spoolId });
+  notifyConnectSync(); // a module tool that held it has to let go
   pingCatalog(); // spool removed → catalog shrank
 }
 
@@ -389,6 +392,9 @@ export async function updateWeight(spoolId, weight_g, source = 'scale') {
   await prisma.weightHistory.create({ data: { spoolId, weight_g, source } });
 
   getIO()?.emit('spool:update', { spoolId, currentWeight_g: weight_g });
+  // A weight the module itself wrote is no news to it; only a reading from
+  // elsewhere (a scale, the UI) has to reach the printer's tool.
+  if (source !== 'prusa-connect') notifyConnectSync();
 
   // Check reorder threshold (now on filamentType)
   const threshold = spool.filamentType?.reorderThreshold_g;
@@ -407,6 +413,7 @@ export async function updateWeight(spoolId, weight_g, source = 'scale') {
       include: spoolInclude,
     });
     getIO()?.emit('spool:updated', spentSpool);
+    if (source !== 'prusa-connect') notifyConnectSync();
     return spentSpool;
   }
 
@@ -421,6 +428,7 @@ export async function markSpent(spoolId, spent = true) {
     include: spoolInclude,
   });
   getIO()?.emit('spool:updated', spool);
+  notifyConnectSync();
   return spool;
 }
 
@@ -444,6 +452,7 @@ export async function refill(spoolId, { filamentTypeId, initialWeight_g } = {}) 
 
   await prisma.weightHistory.create({ data: { spoolId, weight_g: newInitialWeight, source: 'refill' } });
   getIO()?.emit('spool:updated', spool);
+  notifyConnectSync();
   return spool;
 }
 
@@ -459,6 +468,7 @@ export async function setInitialWeight(spoolId, weight_g) {
   });
   await prisma.weightHistory.create({ data: { spoolId, weight_g, source: 'ingest' } });
   getIO()?.emit('spool:update', { spoolId, currentWeight_g: weight_g });
+  notifyConnectSync();
   return spool;
 }
 

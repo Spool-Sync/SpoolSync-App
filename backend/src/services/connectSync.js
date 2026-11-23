@@ -13,6 +13,7 @@
 import { PrismaClient } from '@prisma/client';
 
 import { getIO } from '../websocket/index.js';
+import { notifyConnectSync } from '../websocket/connectSyncHub.js';
 import { setSpoolHolderCount } from './printerService.js';
 
 const prisma = new PrismaClient();
@@ -30,12 +31,26 @@ export function invalid(p) {
   if (!text(p.connectId)) return 'a printer needs its connectId';
   if (!STATUSES.has(p.status)) return `status is one of ${[...STATUSES].join(', ')}`;
   if (p.activeTool != null && !Number.isInteger(p.activeTool)) return 'activeTool is a whole number or null';
+  // reportedAt is the instant of the state on which this report is based, not
+  // when it was sent: a slot changed here after it is newer than the report.
+  if (p.reportedAt != null && (typeof p.reportedAt !== 'string' || Number.isNaN(Date.parse(p.reportedAt)))) {
+    return 'reportedAt is an ISO-8601 time or null';
+  }
   if (!Array.isArray(p.slots) || p.slots.length > MAX_SLOTS) return `slots is a list of at most ${MAX_SLOTS}`;
   for (const s of p.slots) {
     if (!Number.isInteger(s?.index) || s.index < 0 || s.index >= MAX_SLOTS) return 'a slot index is 0 to 15';
     if (s.spoolId != null && !text(s.spoolId)) return 'a slot spoolId is text or null';
   }
   return null;
+}
+
+/**
+ * True when a slot changed in SpoolSync after the instant a module's report is
+ * based on. Such a slot is newer than the report and the report must not undo
+ * it; the module learns about it on the feed and its next report carries it.
+ */
+export function changedAfter(updatedAt, reportedAt) {
+  return reportedAt != null && updatedAt.getTime() > Date.parse(reportedAt);
 }
 
 /** The Prusa Connect Local printer of a Connect device, by its device id, or null. */
@@ -49,6 +64,7 @@ export async function findPrinter(p, db = prisma) {
 
 async function syncOne(p) {
   let printer = await findPrinter(p);
+  const created = !printer;
   const details = {
     ...(printer?.connectionDetails ?? {}),
     connectDeviceId: p.connectId,
@@ -87,12 +103,16 @@ async function syncOne(p) {
 
   const holders = await prisma.spoolHolder.findMany({
     where: { attachedPrinterId: printer.printerId, assignmentType: 'PRINTER' },
-    select: { spoolHolderId: true, slotIndex: true, associatedSpoolId: true },
+    select: { spoolHolderId: true, slotIndex: true, associatedSpoolId: true, updatedAt: true },
   });
   const bySlot = new Map(holders.map((h) => [h.slotIndex, h]));
+  // A report is based on the state the module last adopted. A slot changed in
+  // SpoolSync after that instant is newer than the report and is left alone:
+  // the change goes to the module on the feed, and its next report carries it.
   const wanted = p.slots
     .map((s) => ({ holder: bySlot.get(s.index), spoolId: text(s.spoolId) }))
-    .filter((w) => w.holder && w.holder.associatedSpoolId !== w.spoolId);
+    .filter((w) => w.holder && w.holder.associatedSpoolId !== w.spoolId)
+    .filter((w) => !changedAfter(w.holder.updatedAt, p.reportedAt));
   if (wanted.length) {
     const known = new Set((await prisma.spool.findMany({
       where: { spoolId: { in: wanted.map((w) => w.spoolId).filter(Boolean) } }, select: { spoolId: true },
@@ -112,16 +132,84 @@ async function syncOne(p) {
       }
     });
   }
-  return printer.printerId;
+  return { printerId: printer.printerId, changed: created || needed > held || wanted.length > 0 };
+}
+
+/**
+ * The spools on the tools of the printers Prusa Connect follows, for the module
+ * to adopt: which spool is in each slot, and the load state of that spool.
+ *
+ * This is the reverse of sync(): a person may change a slot or a spool's weight
+ * here, and the module is the one that has to follow. `updatedAt` on a slot is
+ * when the change was made, so the module can tell a newer change here from an
+ * older slot in its own report. Generated once per message, so every slot in a
+ * snapshot is read at the same moment.
+ */
+export async function state(db = prisma) {
+  const printers = await db.printer.findMany({
+    where: { type: TYPE },
+    select: {
+      printerId: true,
+      name: true,
+      connectionDetails: true,
+      spoolHolders: {
+        where: { assignmentType: 'PRINTER', slotIndex: { not: null } },
+        select: { slotIndex: true, associatedSpoolId: true, updatedAt: true },
+        orderBy: { slotIndex: 'asc' },
+      },
+    },
+    orderBy: { name: 'asc' },
+  });
+
+  const slotPrinters = printers
+    .map((p) => ({ p, connectId: text((p.connectionDetails ?? {}).connectDeviceId) }))
+    .filter(({ connectId }) => connectId);
+  const spoolIds = [
+    ...new Set(slotPrinters.flatMap(({ p }) => p.spoolHolders.map((h) => h.associatedSpoolId)).filter(Boolean)),
+  ];
+
+  const spools = spoolIds.length
+    ? await db.spool.findMany({
+        where: { spoolId: { in: spoolIds } },
+        select: {
+          spoolId: true, filamentTypeId: true, currentWeight_g: true,
+          status: true, archivedAt: true, updatedAt: true,
+        },
+      })
+    : [];
+
+  return {
+    generatedAt: new Date().toISOString(),
+    printers: slotPrinters.map(({ p, connectId }) => ({
+      connectId,
+      printerId: p.printerId,
+      name: p.name,
+      slots: p.spoolHolders.map((h) => ({
+        index: h.slotIndex,
+        spoolId: h.associatedSpoolId ?? null,
+        updatedAt: h.updatedAt.toISOString(),
+      })),
+    })),
+    spools: spools.map((s) => ({
+      spoolId: s.spoolId,
+      filamentTypeId: s.filamentTypeId,
+      currentWeight_g: s.currentWeight_g,
+      status: s.status,
+      archivedAt: s.archivedAt ? s.archivedAt.toISOString() : null,
+      updatedAt: s.updatedAt.toISOString(),
+    })),
+  };
 }
 
 /** Applies every reported printer; one that fails does not stop the others. */
 export async function sync(printers) {
   const results = [];
+  let changed = false;
   for (const p of printers) {
     try {
-      const printerId = await syncOne(p);
-      results.push({ connectId: p.connectId, printerId });
+      const one = await syncOne(p);
+      changed ||= one.changed;
+      results.push({ connectId: p.connectId, printerId: one.printerId });
     } catch (err) {
       results.push({ connectId: p.connectId, error: err.message });
     }
@@ -136,5 +224,8 @@ export async function sync(printers) {
       }
     }
   }
+  // What the module reported is now the state here too. Tell it only when a
+  // slot moved, so a steady report does not echo a snapshot back every time.
+  if (changed) notifyConnectSync();
   return results;
 }
