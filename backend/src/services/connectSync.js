@@ -1,11 +1,14 @@
-// Printers that Prusa Connect follows, as its SpoolSync module reports them:
-// each printer's status and job, and which spool is in which slot.
+// The Prusa Connect Local integration (integrations/printers/
+// prusa_connect_local.json): the printers a self-hosted Prusa Connect follows,
+// as its SpoolSync extension pushes them. Each is a printer of its own here,
+// of type prusa_connect_local, made on its first push and matched by its
+// Connect device id after that. No other printer is touched.
 //
-// Connect is then where the printer is talked to. A printer it reports is
-// put in connectMode "prusa_connect": SpoolSync does not poll it, queue
-// commands for it, or work out filament from its status, since the module
-// writes each spool's weight itself. The slots are written directly, without
-// the side effects of assigning a spool by hand.
+// Connect is where these printers are talked to. connectMode "prusa_connect"
+// keeps SpoolSync from polling them, queueing commands for them, or working
+// out filament from their status: the extension writes each spool's weight
+// itself. The slots are written directly, without the side effects of
+// assigning a spool by hand.
 
 import { PrismaClient } from '@prisma/client';
 
@@ -14,6 +17,7 @@ import { setSpoolHolderCount } from './printerService.js';
 
 const prisma = new PrismaClient();
 
+export const TYPE = 'prusa_connect_local';
 export const MODE = 'prusa_connect';
 const STATUSES = new Set(['OPERATIONAL', 'PRINTING', 'PAUSED', 'ERROR', 'OFFLINE', 'UNKNOWN']);
 const MAX_SLOTS = 16;
@@ -34,18 +38,13 @@ export function invalid(p) {
   return null;
 }
 
-/** The SpoolSync printer of a Connect device: by its id, its serial, then its name. */
+/** The Prusa Connect Local printer of a Connect device, by its device id, or null. */
 export async function findPrinter(p, db = prisma) {
-  const all = await db.printer.findMany({ select: { printerId: true, name: true, connectionDetails: true } });
-  const cd = (x) => x.connectionDetails ?? {};
-  const serial = text(p.serial);
-  const name = text(p.name)?.toLowerCase();
-  return (
-    all.find((x) => cd(x).connectDeviceId === p.connectId) ??
-    (serial && all.find((x) => cd(x).serialNumber === serial)) ??
-    (name && all.find((x) => x.name.trim().toLowerCase() === name)) ??
-    null
-  );
+  const ours = await db.printer.findMany({
+    where: { type: TYPE },
+    select: { printerId: true, name: true, connectionDetails: true },
+  });
+  return ours.find((x) => (x.connectionDetails ?? {}).connectDeviceId === p.connectId) ?? null;
 }
 
 async function syncOne(p) {
@@ -58,7 +57,7 @@ async function syncOne(p) {
   };
   if (!printer) {
     printer = await prisma.printer.create({
-      data: { name: text(p.name) ?? text(p.serial) ?? p.connectId, type: MODE, connectionDetails: details, connectMode: MODE },
+      data: { name: text(p.name) ?? text(p.serial) ?? p.connectId, type: TYPE, connectionDetails: details, connectMode: MODE },
     });
   }
 
@@ -72,6 +71,7 @@ async function syncOne(p) {
     data: {
       connectMode: MODE,
       connectionDetails: details,
+      ...(text(p.name) && { name: text(p.name) }),
       status: p.status,
       activeTool: p.activeTool ?? null,
       currentJobDetails: { ...(job ?? {}), source: MODE, reportedAt: new Date().toISOString() },

@@ -14,14 +14,11 @@ test('a well-formed printer passes, and each field is held to its shape', () => 
   assert.match(invalid({ ...ok, slots: 'x' }), /slots/);
 });
 
-test('a printer is found by its Connect id, then its serial, then its name', async () => {
-  const rows = [
-    { printerId: 'a', name: 'Tarn', connectionDetails: { serialNumber: 'SN-1' } },
-    { printerId: 'b', name: 'Valve', connectionDetails: { connectDeviceId: 'd9' } },
-  ];
-  const db = { printer: { findMany: async () => rows } };
-  assert.equal((await findPrinter({ connectId: 'd9', serial: 'SN-1' }, db)).printerId, 'b');
-  assert.equal((await findPrinter({ connectId: 'dx', serial: 'SN-1' }, db)).printerId, 'a');
-  assert.equal((await findPrinter({ connectId: 'dx', name: ' tarn ' }, db)).printerId, 'a');
-  assert.equal(await findPrinter({ connectId: 'dx', name: 'Nope' }, db), null);
+test('only a Prusa Connect Local printer is found, by its Connect device id', async () => {
+  let asked;
+  const rows = [{ printerId: 'b', name: 'Valve', connectionDetails: { connectDeviceId: 'd9' } }];
+  const db = { printer: { findMany: async (q) => { asked = q; return rows; } } };
+  assert.equal((await findPrinter({ connectId: 'd9', serial: 'SN-1', name: 'Valve' }, db)).printerId, 'b');
+  assert.deepEqual(asked.where, { type: 'prusa_connect_local' }, 'no other integration\'s printer is looked at');
+  assert.equal(await findPrinter({ connectId: 'dx', name: 'Valve' }, db), null, 'a name alone matches nothing');
 });

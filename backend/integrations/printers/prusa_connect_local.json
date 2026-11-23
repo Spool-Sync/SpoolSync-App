@@ -1,0 +1,39 @@
+{
+  "name": "Prusa Connect Local",
+  "displayName": "Prusa Connect Local",
+  "id": "prusa_connect_local",
+  "version": "1.0.0",
+  "description": "Printers followed by a self-hosted Prusa Connect. Its SpoolSync extension pushes every printer it follows: status, job, and the spool in each slot. SpoolSync makes and updates these printers from that push; it does not poll them or send them commands.",
+  "poll_mode": "push",
+  "api": {
+    "base_url": null,
+    "endpoints": {},
+    "authentication": { "type": "none" }
+  },
+  "connection_fields": [
+    {
+      "key": "connectDeviceId",
+      "label": "Prusa Connect device id",
+      "type": "text",
+      "required": false,
+      "hint": "Set by Prusa Connect's push. A printer is matched to its Connect device by it."
+    }
+  ],
+  "status_display_labels": {
+    "OPERATIONAL": "Idle",
+    "PRINTING": "Printing",
+    "PAUSED": "Paused",
+    "ERROR": "Error / Attention",
+    "OFFLINE": "Offline",
+    "UNKNOWN": "Unknown"
+  },
+  "capabilities": {
+    "push_mode": true
+  },
+  "features": [],
+  "contributor": {
+    "name": "SpoolSync",
+    "github_username": "spoolsync",
+    "contributed_date": "2026-11-23"
+  }
+}
