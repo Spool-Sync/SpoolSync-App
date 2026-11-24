@@ -509,25 +509,37 @@ export async function getUsageTrend(days = 30) {
 
 // Returns daily filament remaining per filament type for the last N days.
 // Each entry has a label, colorHex, and a data array of { date, total_g }.
+//
+// A spool is weighed many times a day (a printer writes about once a gram), so
+// each spool counts its last reading of the day only, and the type's point is
+// the sum of those. Summing every reading counted one spool once per reading.
 export async function getUsageTrendByType(days = 30) {
   const since = new Date();
   since.setDate(since.getDate() - days);
 
   const rows = await prisma.$queryRaw`
+    WITH last_of_day AS (
+      SELECT DISTINCT ON (wh."spoolId", DATE_TRUNC('day', wh."recordedAt"))
+        wh."spoolId",
+        DATE_TRUNC('day', wh."recordedAt") AS day,
+        wh.weight_g
+      FROM weight_history wh
+      WHERE wh."recordedAt" >= ${since}
+      ORDER BY wh."spoolId", DATE_TRUNC('day', wh."recordedAt"), wh."recordedAt" DESC
+    )
     SELECT
-      DATE_TRUNC('day', wh."recordedAt") AS day,
+      l.day,
       ft."filamentTypeId",
       ft.brand,
       ft.name,
       ft."colorHex",
       ft.color,
-      SUM(GREATEST(0, wh.weight_g - COALESCE(ft."spoolWeight_g", 200))) AS total_filament_g
-    FROM weight_history wh
-    JOIN spools s ON s."spoolId" = wh."spoolId"
+      SUM(GREATEST(0, l.weight_g - COALESCE(s."coreWeight_g", ft."spoolWeight_g", 200))) AS total_filament_g
+    FROM last_of_day l
+    JOIN spools s ON s."spoolId" = l."spoolId"
     JOIN filament_types ft ON ft."filamentTypeId" = s."filamentTypeId"
-    WHERE wh."recordedAt" >= ${since}
-    GROUP BY DATE_TRUNC('day', wh."recordedAt"), ft."filamentTypeId", ft.brand, ft.name, ft."colorHex", ft.color
-    ORDER BY ft."filamentTypeId", day ASC
+    GROUP BY l.day, ft."filamentTypeId", ft.brand, ft.name, ft."colorHex", ft.color
+    ORDER BY ft."filamentTypeId", l.day ASC
   `;
 
   // Group flat rows into per-type series
