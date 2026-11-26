@@ -4,7 +4,7 @@ KiCad 10 project for the spool scale. It's built around an ESP32-S3-WROOM-1 with
 
 ## Status
 - [x] Schematic: ERC clean (0 violations), and the exported netlist matches `tools/design.py`
-- [x] PCB placement: 65 × 65 mm square, 4-layer, parts on one side, 4× M4 holes, no courtyard overlaps (`renders/`)
+- [x] PCB placement: 65 × 65 mm square, 4-layer, parts on one side, 4× M4 holes, no courtyard overlaps (`renders/`: 3D views from all sides, a side profile, and each copper layer)
 - [x] Routing + DRC: 0 errors, 0 unconnected (only expected silkscreen-at-edge warnings from overhanging connectors)
 - [ ] Gerbers, BOM and CPL for PCBWay
 - [ ] Firmware: pin map + Cyphal/CAN-FD driver
@@ -61,6 +61,9 @@ Silkscreen: the NFC, I2C and load-cell connectors have outlines kept 0.2 mm insi
 Their library silkscreen was moved off the silk layer, so DRC shows `lib_footprint_mismatch` for those footprints. That's expected.
 
 Known compromise: the 40 MHz crystal traces (Y1 → U8) are 9 and 13 mm, longer than the ideal of under 5 mm. If the MCP251863 oscillator doesn't start, adjust C24/C25 or move Y1 closer by hand.
+
+## Renders
+`renders/00-overview.jpg` is a contact sheet. The others are top, bottom, 4 angled views, the underside, the side profile, and the F.Cu / In1 / In2 / B.Cu / silkscreen layers. Regenerate them with `kicad-cli pcb render` (see git history for the exact flags).
 
 ## Board
 65 × 65 mm square, 4 layers, all parts on the top side, 4× M4 corner holes (Ø4.3 mm, 4.8 mm from each edge, 55.4 mm centre-to-centre). The ESP32 antenna overhangs the top edge by ~6 mm, which is Espressif's recommended layout, so keep the enclosure non-metallic there.
