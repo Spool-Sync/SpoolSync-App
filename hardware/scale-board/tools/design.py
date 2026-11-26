@@ -167,9 +167,9 @@ C("C28", "100n", "+5V", "GND", b)    # VCC
 C("C29", "4.7u", "+5V", "GND", b, C0805)
 R("R17", "10k", "+3V3", "CAN_INT", b)
 R("R18", "120", "CANH", "CAN_TERM", b, mpn="0603 120R 1% (0.25 W ok)")
-part("JP1", "Connector_Generic:Conn_01x02", "TERM",
-     "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical",
-     {"1": "CAN_TERM", "2": "CANL"}, mpn="2.54 mm 1x2 header + jumper", block=b)
+part("JP1", "Jumper:SolderJumper_2_Bridged", "TERM",
+     "Jumper:SolderJumper-2_P1.3mm_Bridged_RoundedPad1.0x1.5mm",
+     {"1": "CAN_TERM", "2": "CANL"}, mpn="PCB solder jumper, closed (cut trace to remove 120R)", block=b)
 part("D3", "Power_Protection:NUP2105L", "NUP2105L", "Package_TO_SOT_SMD:SOT-23",
      {"1": "CANH", "2": "CANL", "3": "GND"}, mpn="onsemi NUP2105LT1G (CAN ESD)", block=b)
 
@@ -180,7 +180,7 @@ part("U9", "Power_Management:TPS2065CDBV", "TPS2065CDBV", "Package_TO_SOT_SMD:SO
 R("R19", "100k", "NFC_PWR_EN", "GND", b)     # NFC off until firmware enables it
 R("R20", "10k", "+3V3", "NFC_PWR_FLT", b)
 C("C30", "100n", "+5V", "GND", b)
-C("C31", "10u", "V_NFC", "GND", b, C0805)
+C("C31", "10u", "V_NFC", "GND", b, mpn="0603 10uF 10V X5R")
 R("R21", "2.2k", "V_NFC", "LED_NFC_A", b)
 part("D4", "Device:LED", "NFC", LED0603, {"2": "LED_NFC_A", "1": "GND"}, mpn="0603 amber LED", block=b)
 part("J6", "Connector_Generic_MountingPin:Conn_01x04_MountingPin", "NFC",
@@ -197,7 +197,7 @@ R("R23", "4.7k", "+3V3", "I2C_SCL", b)
 
 b = block("Mechanical")
 for i in range(1, 5):
-    part(f"H{i}", "Mechanical:MountingHole", "M3", "MountingHole:MountingHole_3.2mm_M3", {}, block=b)
+    part(f"H{i}", "Mechanical:MountingHole", "M2.5", "MountingHole:MountingHole_2.7mm_M2.5", {}, block=b)
 
 POWER_NETS = {"GND": "power:GND", "+5V": "power:+5V", "+3V3": "power:+3V3", "VBUS": "power:VBUS"}
 PWR_FLAG_NETS = ["GND", "+5V", "VBUS", "AVDD1", "AVDD2", "AVDD3", "AVDD4"]  # nets driven only by passive pins

@@ -1185,164 +1185,6 @@
 			)
 			(embedded_fonts no)
 		)
-		(symbol "Connector_Generic:Conn_01x02"
-			(pin_names
-				(offset 1.016)
-				(hide yes)
-			)
-			(exclude_from_sim no)
-			(in_bom yes)
-			(on_board yes)
-			(in_pos_files yes)
-			(duplicate_pin_numbers_are_jumpers no)
-			(property "Reference" "J"
-				(at 0 2.54 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Value" "Conn_01x02"
-				(at 0 -5.08 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Footprint" ""
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Datasheet" ""
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Description" "Generic connector, single row, 01x02, script generated (kicad-library-utils/schlib/autogen/connector/)"
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "ki_keywords" "connector"
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "ki_fp_filters" "Connector*:*_1x??_*"
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(symbol "Conn_01x02_1_1"
-				(rectangle
-					(start -1.27 1.27)
-					(end 1.27 -3.81)
-					(stroke
-						(width 0.254)
-						(type default)
-					)
-					(fill
-						(type background)
-					)
-				)
-				(rectangle
-					(start -1.27 0.127)
-					(end 0 -0.127)
-					(stroke
-						(width 0.1524)
-						(type default)
-					)
-					(fill
-						(type none)
-					)
-				)
-				(rectangle
-					(start -1.27 -2.413)
-					(end 0 -2.667)
-					(stroke
-						(width 0.1524)
-						(type default)
-					)
-					(fill
-						(type none)
-					)
-				)
-				(pin passive line
-					(at -5.08 0 0)
-					(length 3.81)
-					(name "Pin_1"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "1"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin passive line
-					(at -5.08 -2.54 0)
-					(length 3.81)
-					(name "Pin_2"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "2"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-			)
-			(embedded_fonts no)
-		)
 		(symbol "Connector_Generic:Conn_01x04"
 			(pin_names
 				(offset 1.016)
@@ -3395,6 +3237,197 @@
 						)
 					)
 					(number "29"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+			)
+			(embedded_fonts no)
+		)
+		(symbol "Jumper:SolderJumper_2_Bridged"
+			(pin_numbers
+				(hide yes)
+			)
+			(pin_names
+				(offset 0)
+				(hide yes)
+			)
+			(exclude_from_sim no)
+			(in_bom no)
+			(on_board yes)
+			(in_pos_files yes)
+			(duplicate_pin_numbers_are_jumpers no)
+			(property "Reference" "JP"
+				(at 0 2.032 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Value" "SolderJumper_2_Bridged"
+				(at 0 -2.54 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Footprint" ""
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Datasheet" ""
+				(at 0 -6.35 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Description" "Solder Jumper, 2-pole, closed/bridged"
+				(at 0 -5.08 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_keywords" "solder jumper SPST"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_fp_filters" "SolderJumper*Bridged*"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(symbol "SolderJumper_2_Bridged_0_1"
+				(rectangle
+					(start -0.508 0.508)
+					(end 0.508 -0.508)
+					(stroke
+						(width 0.1524)
+						(type default)
+					)
+					(fill
+						(type outline)
+					)
+				)
+				(polyline
+					(pts
+						(xy -0.254 1.016)
+						(xy -0.254 -1.016)
+					)
+					(stroke
+						(width 0.1524)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(arc
+					(start -0.254 -1.016)
+					(mid -1.2656 0)
+					(end -0.254 1.016)
+					(stroke
+						(width 0.1524)
+						(type default)
+					)
+					(fill
+						(type outline)
+					)
+				)
+				(arc
+					(start 0.254 1.016)
+					(mid 1.2656 0)
+					(end 0.254 -1.016)
+					(stroke
+						(width 0.1524)
+						(type default)
+					)
+					(fill
+						(type outline)
+					)
+				)
+				(polyline
+					(pts
+						(xy 0.254 1.016)
+						(xy 0.254 -1.016)
+					)
+					(stroke
+						(width 0.1524)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+			)
+			(symbol "SolderJumper_2_Bridged_1_1"
+				(pin passive line
+					(at -5.08 0 0)
+					(length 3.81)
+					(name "A"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "1"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin passive line
+					(at 5.08 0 180)
+					(length 3.81)
+					(name "B"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "2"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -20696,7 +20729,7 @@
 	)
 	(rectangle
 		(start 262.89 207.01)
-		(end 586.74 275.59)
+		(end 596.9 275.59)
 		(stroke
 			(width 0)
 			(type dash)
@@ -23081,7 +23114,7 @@
 		(uuid "441e2043-98e2-5d86-ba93-5b74f96bfb11")
 	)
 	(symbol
-		(lib_id "Connector_Generic:Conn_01x02")
+		(lib_id "Jumper:SolderJumper_2_Bridged")
 		(at 552.45 224.79 0)
 		(unit 1)
 		(exclude_from_sim no)
@@ -23090,24 +23123,22 @@
 		(dnp no)
 		(uuid "f944ccae-6917-5721-b170-bd4462d2cab0")
 		(property "Reference" "JP1"
-			(at 548.64 223.52 0)
+			(at 552.45 222.25 0)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify left)
 			)
 		)
 		(property "Value" "TERM"
-			(at 548.64 226.06 0)
+			(at 552.45 227.33 0)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify left)
 			)
 		)
-		(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical"
+		(property "Footprint" "Jumper:SolderJumper-2_P1.3mm_Bridged_RoundedPad1.0x1.5mm"
 			(at 552.45 224.79 0)
 			(effects
 				(font
@@ -23125,7 +23156,7 @@
 				(hide yes)
 			)
 		)
-		(property "MPN" "2.54 mm 1x2 header + jumper"
+		(property "MPN" "PCB solder jumper, closed (cut trace to remove 120R)"
 			(at 552.45 224.79 0)
 			(effects
 				(font
@@ -23172,8 +23203,8 @@
 	)
 	(wire
 		(pts
-			(xy 547.37 227.33)
-			(xy 544.83 227.33)
+			(xy 557.53 224.79)
+			(xy 560.07 224.79)
 		)
 		(stroke
 			(width 0)
@@ -23182,18 +23213,18 @@
 		(uuid "120f0359-80fe-5384-94b2-6f9edd6a0d51")
 	)
 	(label "CANL"
-		(at 544.83 227.33 180)
+		(at 560.07 224.79 0)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify right bottom)
+			(justify left bottom)
 		)
 		(uuid "4c20cad1-e1a8-5f15-be4f-7c2902af459d")
 	)
 	(symbol
 		(lib_id "Power_Protection:NUP2105L")
-		(at 572.77 229.87 0)
+		(at 582.93 229.87 0)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom yes)
@@ -23201,7 +23232,7 @@
 		(dnp no)
 		(uuid "b3fc6bb7-9c0a-5370-a028-d580d89060f1")
 		(property "Reference" "D3"
-			(at 576.58 228.6 0)
+			(at 586.74 228.6 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -23210,7 +23241,7 @@
 			)
 		)
 		(property "Value" "NUP2105L"
-			(at 576.58 231.14 0)
+			(at 586.74 231.14 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -23219,7 +23250,7 @@
 			)
 		)
 		(property "Footprint" "Package_TO_SOT_SMD:SOT-23"
-			(at 572.77 229.87 0)
+			(at 582.93 229.87 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -23228,7 +23259,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 572.77 229.87 0)
+			(at 582.93 229.87 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -23237,7 +23268,7 @@
 			)
 		)
 		(property "MPN" "onsemi NUP2105LT1G (CAN ESD)"
-			(at 572.77 229.87 0)
+			(at 582.93 229.87 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -23265,8 +23296,8 @@
 	)
 	(wire
 		(pts
-			(xy 572.77 234.95)
-			(xy 572.77 237.49)
+			(xy 582.93 234.95)
+			(xy 582.93 237.49)
 		)
 		(stroke
 			(width 0)
@@ -23276,7 +23307,7 @@
 	)
 	(symbol
 		(lib_id "power:GND")
-		(at 572.77 237.49 0)
+		(at 582.93 237.49 0)
 		(unit 1)
 		(exclude_from_sim no)
 		(in_bom no)
@@ -23284,7 +23315,7 @@
 		(dnp no)
 		(uuid "d955e801-b746-5871-a757-8d6bf70244df")
 		(property "Reference" "#PWR114"
-			(at 572.77 241.3 0)
+			(at 582.93 241.3 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -23293,7 +23324,7 @@
 			)
 		)
 		(property "Value" "GND"
-			(at 572.77 242.57 0)
+			(at 582.93 242.57 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -23301,7 +23332,7 @@
 			)
 		)
 		(property "Footprint" ""
-			(at 572.77 237.49 0)
+			(at 582.93 237.49 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -23310,7 +23341,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 572.77 237.49 0)
+			(at 582.93 237.49 0)
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -23332,8 +23363,8 @@
 	)
 	(wire
 		(pts
-			(xy 570.23 224.79)
-			(xy 570.23 222.25)
+			(xy 580.39 224.79)
+			(xy 580.39 222.25)
 		)
 		(stroke
 			(width 0)
@@ -23342,7 +23373,7 @@
 		(uuid "9f6f0633-b916-5d6d-9b48-753ef2d04a19")
 	)
 	(label "CANH"
-		(at 570.23 222.25 90)
+		(at 580.39 222.25 90)
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -23353,8 +23384,8 @@
 	)
 	(wire
 		(pts
-			(xy 575.31 224.79)
-			(xy 575.31 222.25)
+			(xy 585.47 224.79)
+			(xy 585.47 222.25)
 		)
 		(stroke
 			(width 0)
@@ -23363,7 +23394,7 @@
 		(uuid "47ccaee5-17b9-5555-a05b-91113bec9d29")
 	)
 	(label "CANL"
-		(at 575.31 222.25 90)
+		(at 585.47 222.25 90)
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -24214,7 +24245,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0805_2012Metric"
+		(property "Footprint" "Capacitor_SMD:C_0603_1608Metric"
 			(at 167.64 308.61 0)
 			(effects
 				(font
@@ -24232,7 +24263,7 @@
 				(hide yes)
 			)
 		)
-		(property "MPN" "0805 10u X7R/X5R"
+		(property "MPN" "0603 10uF 10V X5R"
 			(at 167.64 308.61 0)
 			(effects
 				(font
@@ -25520,7 +25551,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "M3"
+		(property "Value" "M2.5"
 			(at 388.62 308.61 0)
 			(effects
 				(font
@@ -25529,7 +25560,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "MountingHole:MountingHole_3.2mm_M3"
+		(property "Footprint" "MountingHole:MountingHole_2.7mm_M2.5"
 			(at 384.81 307.34 0)
 			(effects
 				(font
@@ -25574,7 +25605,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "M3"
+		(property "Value" "M2.5"
 			(at 412.75 308.61 0)
 			(effects
 				(font
@@ -25583,7 +25614,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "MountingHole:MountingHole_3.2mm_M3"
+		(property "Footprint" "MountingHole:MountingHole_2.7mm_M2.5"
 			(at 408.94 307.34 0)
 			(effects
 				(font
@@ -25628,7 +25659,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "M3"
+		(property "Value" "M2.5"
 			(at 435.61 308.61 0)
 			(effects
 				(font
@@ -25637,7 +25668,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "MountingHole:MountingHole_3.2mm_M3"
+		(property "Footprint" "MountingHole:MountingHole_2.7mm_M2.5"
 			(at 431.8 307.34 0)
 			(effects
 				(font
@@ -25682,7 +25713,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "M3"
+		(property "Value" "M2.5"
 			(at 458.47 308.61 0)
 			(effects
 				(font
@@ -25691,7 +25722,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "MountingHole:MountingHole_3.2mm_M3"
+		(property "Footprint" "MountingHole:MountingHole_2.7mm_M2.5"
 			(at 454.66 307.34 0)
 			(effects
 				(font
