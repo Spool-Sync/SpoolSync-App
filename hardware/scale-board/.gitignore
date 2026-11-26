@@ -6,3 +6,4 @@ fp-info-cache
 _autosave-*
 *.lck
 build/
+fab/gerbers/
