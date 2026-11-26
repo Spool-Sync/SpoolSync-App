@@ -5,3 +5,4 @@ fp-info-cache
 \#auto_saved_files#
 _autosave-*
 *.lck
+build/

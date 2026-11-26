@@ -70,7 +70,7 @@ part("D1", "Device:LED", "PWR", LED0603, {"2": "LED_PWR_A", "1": "GND"}, mpn="06
 
 # ─────────────────────────────────── MCU ─────────────────────────────────────
 b = block("ESP32-S3 module")
-part("U3", "RF_Module:ESP32-S3-WROOM-1", "ESP32-S3-WROOM-1-N8", "RF_Module:ESP32-S3-WROOM-1",
+part("U3", "RF_Module:ESP32-S3-WROOM-1", "ESP32-S3-WROOM-1-N8", "scale-board:ESP32-S3-WROOM-1_Via0.3mm",
      {"1": "GND", "40": "GND", "41": "GND", "2": "+3V3", "3": "ESP_EN",
       "27": "BOOT",                       # IO0 strapping: low at reset = download mode
       "13": "USB_DN", "14": "USB_DP",

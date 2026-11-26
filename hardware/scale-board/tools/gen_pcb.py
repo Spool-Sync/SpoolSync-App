@@ -11,7 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from sexp import parse, find, find1
 
-ROOT = os.path.join(HERE, "..")
+ROOT = os.path.abspath(os.path.join(HERE, ".."))
 SCH = os.path.join(ROOT, "scale-board.kicad_sch")
 PCB = os.path.join(ROOT, "scale-board.kicad_pcb")
 FPDIR = "/usr/share/kicad/footprints"
@@ -102,9 +102,11 @@ def floorplan(fps):
     P("D3", 56.4, 11.5, 0, "tl")
     # CAN-FD controller + crystal (below J7), termination toward the NFC side
     P("Y1", 30.6, 18.4, 90, "tl"); P("C24", 30.4, 23.4, 0, "tl"); P("C25", 30.4, 25.2, 0, "tl")
-    P("U8", 35.6, 17.8, 0, "tl"); P("R17", 35.6, 24.4, 0, "tl")
-    P("C26", 42.0, 17.8, 90, "tl"); P("C27", 42.0, 21.2, 90, "tl")
-    P("C28", 43.8, 17.8, 90, "tl"); P("C29", 45.6, 17.8, 90, "tl")
+    P("U8", 35.6, 17.8, 0, "tl")
+    # decoupling above (VDD pin 26) and below (VIO 14 / VCC 13) the QFN; right side kept free for CAN pins
+    P("C26", 37.2, 15.6, 0, "tl")
+    P("C27", 34.4, 24.4, 0, "tl"); P("C28", 34.4, 26.2, 0, "tl"); P("C29", 40.6, 24.4, 0, "tl")   # gap under pins 10-12 for escape vias
+    P("R17", 30.4, 27.0, 0, "tl")
     P("JP1", 48.6, 18.2, 0, "tl"); P("R18", 52.0, 18.4, 0, "tl")
     # USB-C on the right edge + input protection; 3V3 regulator to its left
     P("J1", W + 0.6, 31.0, 90, "r")
@@ -135,7 +137,109 @@ def floorplan(fps):
 
 UNPLACED = set()
 
+MIN_DRILL, MIN_PAD = 0.3, 0.6
+LOCAL_LIB = "scale-board"
+LOCAL_LIB_DIR = os.path.join(ROOT, "scale-board.pretty")
+
+def make_local_footprints():
+    """Project-library copies of footprints we modify (edited as S-expressions;
+    KiCad 10's Python bindings can't save footprint libraries)."""
+    from sexp import dump, Sym
+    os.makedirs(LOCAL_LIB_DIR, exist_ok=True)
+    tbl = os.path.join(ROOT, "fp-lib-table")
+    open(tbl, "w").write('(fp_lib_table\n  (version 7)\n  (lib (name "%s")(type "KiCad")(uri "${KIPRJMOD}/scale-board.pretty")(options "")(descr "Project footprints"))\n)\n' % LOCAL_LIB)
+    src = parse(open(f"{FPDIR}/RF_Module.pretty/ESP32-S3-WROOM-1.kicad_mod").read())[0]
+    name = "ESP32-S3-WROOM-1_Via0.3mm"
+    src[1] = name
+    for e in src:
+        if isinstance(e, list) and e and e[0] == "descr":
+            e[1] = "ESP32-S3-WROOM-1; ground-pad thermal vias enlarged 0.2 -> 0.3 mm drill (PCBWay standard). " + e[1]
+        if isinstance(e, list) and e and e[0] == "pad":
+            dr, sz = find1(e, "drill"), find1(e, "size")
+            if dr and len(dr) > 1 and float(dr[1]) < MIN_DRILL:
+                dr[1] = MIN_DRILL
+                if sz and float(sz[1]) < MIN_PAD: sz[1] = MIN_PAD; sz[2] = MIN_PAD
+    open(os.path.join(LOCAL_LIB_DIR, name + ".kicad_mod"), "w").write(dump(src) + "\n")
+
+NETCLASSES = {
+    # name: (track, clearance, via_dia, via_drill, patterns)
+    # 0.4 mm outer 1 oz ≈ 1.2 A at +10 °C; worst-case board draw is ~0.9 A
+    "Power":  (0.40, 0.20, 0.8, 0.4, ["+5V", "VBUS", "/V_NFC", "GND"]),
+    # 3V3 peaks ~0.5 A (ESP32 TX); 0.3 mm ≈ 1 A and fits the 0.5 mm-pitch QFN pins
+    "Supply3V3": (0.30, 0.15, 0.6, 0.3, ["+3V3"]),
+    "Analog": (0.30, 0.15, 0.6, 0.3, ["/AVDD*", "/CELL*"]),
+    "CAN":    (0.30, 0.15, 0.6, 0.3, ["/CANH", "/CANL"]),
+    "USB":    (0.30, 0.15, 0.6, 0.3, ["/USB_DP", "/USB_DN"]),
+}
+# Stack-up: F.Cu signal | In1.Cu solid GND plane | In2.Cu signal + power traces | B.Cu signal + GND pour
+PLANES = {pcbnew.In1_Cu: "GND"}
+
+def setup_rules(board):
+    ds = board.GetDesignSettings()
+    ds.m_TrackMinWidth = mm(0.15)
+    ds.m_MinClearance = mm(0.15)
+    ds.m_ViasMinSize = mm(0.6)
+    ds.m_ViasMinAnnularWidth = mm(0.13)
+    ds.m_MinThroughDrill = mm(0.3)
+    ds.m_HoleToHoleMin = mm(0.25)
+    ds.m_HoleClearance = mm(0.2)
+    ds.m_CopperEdgeClearance = mm(0.3)
+    ns = ds.m_NetSettings
+    d = ns.GetDefaultNetclass()
+    d.SetTrackWidth(mm(0.2)); d.SetClearance(mm(0.15)); d.SetViaDiameter(mm(0.6)); d.SetViaDrill(mm(0.3))
+    ns.ClearNetclassPatternAssignments()
+    for name, (tw, cl, vd, vdr, pats) in NETCLASSES.items():
+        nc = pcbnew.NETCLASS(name)
+        nc.SetTrackWidth(mm(tw)); nc.SetClearance(mm(cl)); nc.SetViaDiameter(mm(vd)); nc.SetViaDrill(mm(vdr))
+        ns.SetNetclass(name, nc)
+        for pat in pats:
+            ns.SetNetclassPatternAssignment(pat, name)
+    for layer in (pcbnew.In1_Cu, pcbnew.In2_Cu):
+        board.SetLayerType(layer, pcbnew.LT_POWER if layer in PLANES else pcbnew.LT_SIGNAL)
+
+def write_project(path):
+    """Net classes + design rules live in the .kicad_pro (KiCad 6+)."""
+    import json
+    pro = json.load(open(path)) if os.path.exists(path) else {}
+    pro.setdefault("meta", {"filename": os.path.basename(path), "version": 3})
+    def cls(name, tw, cl, vd, vdr, prio):
+        return {"name": name, "track_width": tw, "clearance": cl, "via_diameter": vd, "via_drill": vdr,
+                "microvia_diameter": 0.3, "microvia_drill": 0.1, "diff_pair_width": 0.2, "diff_pair_gap": 0.25,
+                "diff_pair_via_gap": 0.25, "wire_width": 6, "bus_width": 12, "line_style": 0,
+                "pcb_color": "rgba(0, 0, 0, 0.000)", "schematic_color": "rgba(0, 0, 0, 0.000)", "priority": prio}
+    classes = [cls("Default", 0.2, 0.15, 0.6, 0.3, 2147483647)]
+    patterns = []
+    for i, (name, (tw, cl, vd, vdr, pats)) in enumerate(NETCLASSES.items()):
+        classes.append(cls(name, tw, cl, vd, vdr, i))
+        patterns += [{"netclass": name, "pattern": p} for p in pats]
+    pro["net_settings"] = {"classes": classes, "meta": {"version": 4}, "net_colors": None,
+                           "netclass_assignments": None, "netclass_patterns": patterns}
+    rules = pro.setdefault("board", {}).setdefault("design_settings", {}).setdefault("rules", {})
+    rules.update({"min_clearance": 0.15, "min_track_width": 0.15, "min_via_diameter": 0.6,
+                  "min_via_annular_width": 0.13, "min_through_hole_diameter": 0.3, "min_hole_to_hole": 0.25,
+                  "min_hole_clearance": 0.2, "min_copper_edge_clearance": 0.3, "min_connection": 0.0,
+                  "min_silk_clearance": 0.0, "min_text_height": 0.8, "min_text_thickness": 0.12,
+                  "solder_mask_to_copper_clearance": 0.0, "min_microvia_diameter": 0.2, "min_microvia_drill": 0.1})
+    json.dump(pro, open(path, "w"), indent=2)
+
+def add_zone(board, layer, netname, inset=0.0, priority=0, solid=False):
+    z = pcbnew.ZONE(board)
+    z.SetLayer(layer)
+    z.SetNet(board.FindNet(netname))
+    z.SetAssignedPriority(priority)
+    o = z.Outline()
+    o.NewOutline()
+    for x, y in [(inset, inset), (W - inset, inset), (W - inset, H - inset), (inset, H - inset)]:
+        o.Append(mm(x), mm(y))
+    z.SetMinThickness(mm(0.2))
+    z.SetLocalClearance(mm(0.25))
+    z.SetPadConnection(pcbnew.ZONE_CONNECTION_FULL if solid else pcbnew.ZONE_CONNECTION_THERMAL)
+    z.SetThermalReliefGap(mm(0.3)); z.SetThermalReliefSpokeWidth(mm(0.4))
+    board.Add(z)
+    return z
+
 def main():
+    make_local_footprints()
     comps, nets, pinnet = read_netlist()
     board = pcbnew.BOARD()
     board.SetCopperLayerCount(4)
@@ -149,7 +253,8 @@ def main():
     for ref, c in sorted(comps.items()):
         if ref in UNPLACED: continue
         lib, name = c["fp"].split(":")
-        fp = pcbnew.FootprintLoad(f"{FPDIR}/{lib}.pretty", name)
+        libdir = LOCAL_LIB_DIR if lib == LOCAL_LIB else f"{FPDIR}/{lib}.pretty"
+        fp = pcbnew.FootprintLoad(libdir, name)
         if fp is None: raise SystemExit(f"footprint not found: {c['fp']}")
         fp.SetFPID(pcbnew.LIB_ID(lib, name))
         fp.SetReference(ref); fp.SetValue(c["value"])
@@ -164,7 +269,11 @@ def main():
     r.SetStart(pcbnew.VECTOR2I(0, 0)); r.SetEnd(pcbnew.VECTOR2I(mm(W), mm(H)))
     r.SetLayer(pcbnew.Edge_Cuts); r.SetWidth(mm(0.1))
     board.Add(r)
-    board.Save(PCB)
+    setup_rules(board)
+    for layer, net in PLANES.items():
+        add_zone(board, layer, net)
+    pcbnew.SaveBoard(PCB, board)
+    write_project(PCB.replace(".kicad_pcb", ".kicad_pro"))
     print(f"wrote {os.path.relpath(PCB)}  {W} x {H} mm, {len(fps)} footprints")
 
 if __name__ == "__main__":

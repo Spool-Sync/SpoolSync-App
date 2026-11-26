@@ -9714,7 +9714,7 @@
 				)
 			)
 		)
-		(property "Footprint" "RF_Module:ESP32-S3-WROOM-1"
+		(property "Footprint" "scale-board:ESP32-S3-WROOM-1_Via0.3mm"
 			(at 444.5 76.2 0)
 			(effects
 				(font
