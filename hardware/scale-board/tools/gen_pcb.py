@@ -16,7 +16,7 @@ SCH = os.path.join(ROOT, "scale-board.kicad_sch")
 PCB = os.path.join(ROOT, "scale-board.kicad_pcb")
 FPDIR = "/usr/share/kicad/footprints"
 
-W, H = 58.0, 50.0          # board size (antenna of U3 overhangs the top edge)
+W, H = 65.0, 65.0          # square; M4 holes in the corners          # board size (antenna of U3 overhangs the top edge)
 mm = pcbnew.FromMM
 
 # ── netlist ─────────────────────────────────────────────────────────────────
@@ -82,54 +82,56 @@ def place(fp, x, y, rot=0, anchor="c", box="crtyd"):
 #  y=H  └── J2 ─────── J3 ─────── J4 ─────── J5 (load cells) ─────┘
 def floorplan(fps):
     P = lambda ref, *a, **k: place(fps[ref], *a, **k)
-    # ── MCU: topmost pads 1.2 mm below the board edge → antenna fully off-board
-    P("U3", 1.0, 1.2, 0, "tl", "pads")
-    P("SW1", 1.0, 20.8, 0, "tl"); P("SW2", 9.4, 20.8, 0, "tl")
-    P("R6", 18.2, 22.8, 90, "tl"); P("C7", 19.8, 22.8, 90, "tl"); P("R7", 21.4, 22.8, 90, "tl")
-    P("C5", 20.6, 7.0, 90, "tl"); P("C6", 22.6, 7.0, 90, "tl")
-    P("R8", 20.6, 10.8, 90, "tl"); P("D2", 22.6, 10.8, 90, "tl")
-    P("TP1", 20.6, 14.2, 0, "tl"); P("TP2", 20.6, 16.8, 0, "tl"); P("TP3", 20.6, 19.4, 0, "tl")
-    # ── top edge: I2C (J7) + NFC (J6), cable side up
-    P("J7", 26.5, 0.4, 180, "tl"); P("R22", 26.5, 9.2, 0, "tl"); P("R23", 30.3, 9.2, 0, "tl")
-    P("J6", 38.6, -0.3, 180, "tl")
-    # NFC power row under J6: R21 D4 R19 U9 R20 C30 C31, then CAN ESD + termination
-    x = 37.6
-    for ref, rot, w in [("R21", 90, 1.6), ("D4", 90, 1.6), ("R19", 90, 1.7), ("U9", 0, 4.3),
-                        ("R20", 90, 1.6), ("C30", 90, 1.6), ("C31", 90, 1.6)]:
-        P(ref, x, 11.0, rot, "tl"); x += w
-    P("D3", 52.4, 10.9, 0, "tl")
-    P("JP1", 42.2, 15.0, 0, "tl"); P("R18", 45.6, 15.2, 0, "tl")
-    # ── CAN-FD controller
-    P("U8", 29.5, 12.5, 0, "tl")
-    P("Y1", 25.0, 13.0, 90, "tl"); P("C24", 25.0, 17.8, 0, "tl"); P("C25", 25.0, 19.6, 0, "tl")
-    P("C26", 36.0, 12.5, 90, "tl"); P("C27", 36.0, 15.8, 90, "tl"); P("C28", 37.8, 15.4, 90, "tl")
-    P("C29", 39.6, 15.4, 90, "tl"); P("R17", 29.0, 18.8, 0, "tl")
-    # ── USB-C (right edge) + power
-    P("J1", W + 0.6, 21.5, 90, "r")
-    P("U1", 44.5, 18.8, 0, "tl")
-    P("R1", 37.0, 19.0, 0, "tl"); P("R2", 37.0, 20.8, 0, "tl")
-    P("R3", 40.2, 19.0, 0, "tl"); P("R4", 40.2, 20.8, 0, "tl")
-    P("C2", 37.0, 22.6, 0, "tl"); P("C1", 40.2, 22.6, 0, "tl"); P("F1", 44.2, 23.0, 0, "tl")
-    P("U2", 29.0, 21.0, 0, "tl"); P("C3", 33.3, 21.0, 90, "tl"); P("C4", 35.0, 21.0, 90, "tl")
-    P("R5", 25.0, 22.6, 0, "tl"); P("D1", 25.0, 24.4, 0, "tl")
-    # ── load-cell channels: connector on the bottom edge, HX711 lying above it,
-    #    a passive row above the HX711 (Q, R, R, C10u) and below it (3x 100n)
+    HOLE = 4.8                                   # M4 hole centre inset from each edge
+    # ── top band: hole | ESP32 (antenna overhangs) | J7 I2C | J6 NFC | hole
+    P("U3", 9.8, 1.2, 0, "tl", "pads")
+    P("J7", 29.6, 0.4, 180, "tl"); P("R22", 29.8, 9.4, 0, "tl"); P("R23", 33.6, 9.4, 0, "tl")
+    P("J6", 41.0, 0.4, 180, "tl")
+    # left column under H1: 3V3 bulk next to the module's 3V3 pin, status LED, test pads, reset RC
+    P("C5", 4.8, 10.4, 90, "tl"); P("C6", 7.0, 10.4, 90, "tl")
+    P("R8", 4.8, 14.6, 90, "tl"); P("D2", 7.0, 14.6, 90, "tl")
+    P("TP1", 1.2, 18.8, 0, "tl"); P("TP2", 1.2, 21.6, 0, "tl"); P("TP3", 1.2, 24.4, 0, "tl")
+    P("R6", 4.8, 19.0, 90, "tl"); P("C7", 6.6, 19.0, 90, "tl"); P("R7", 4.8, 23.0, 90, "tl")
+    # buttons under the module
+    P("SW1", 9.8, 22.0, 0, "tl"); P("SW2", 18.4, 22.0, 0, "tl")
+    # NFC power row under J6, CAN ESD at its right end
+    x = 40.6
+    for ref, rot, w in [("R21", 90, 1.7), ("D4", 90, 1.7), ("R19", 90, 1.8), ("U9", 0, 4.5),
+                        ("R20", 90, 1.7), ("C30", 90, 1.7), ("C31", 90, 1.7)]:
+        P(ref, x, 11.6, rot, "tl"); x += w
+    P("D3", 56.4, 11.5, 0, "tl")
+    # CAN-FD controller + crystal (below J7), termination toward the NFC side
+    P("Y1", 30.6, 18.4, 90, "tl"); P("C24", 30.4, 23.4, 0, "tl"); P("C25", 30.4, 25.2, 0, "tl")
+    P("U8", 35.6, 17.8, 0, "tl"); P("R17", 35.6, 24.4, 0, "tl")
+    P("C26", 42.0, 17.8, 90, "tl"); P("C27", 42.0, 21.2, 90, "tl")
+    P("C28", 43.8, 17.8, 90, "tl"); P("C29", 45.6, 17.8, 90, "tl")
+    P("JP1", 48.6, 18.2, 0, "tl"); P("R18", 52.0, 18.4, 0, "tl")
+    # USB-C on the right edge + input protection; 3V3 regulator to its left
+    P("J1", W + 0.6, 31.0, 90, "r")
+    P("U1", 51.0, 26.6, 0, "tl")
+    P("R1", 42.0, 28.6, 0, "tl"); P("R2", 42.0, 30.4, 0, "tl")
+    P("R3", 45.2, 28.6, 0, "tl"); P("R4", 45.2, 30.4, 0, "tl")
+    P("C2", 42.0, 32.4, 0, "tl"); P("C1", 45.2, 32.4, 0, "tl"); P("F1", 49.6, 32.8, 0, "tl")
+    P("U2", 32.6, 29.6, 0, "tl"); P("C3", 37.0, 29.6, 90, "tl"); P("C4", 38.8, 29.6, 90, "tl")
+    P("R5", 28.0, 29.6, 0, "tl"); P("D1", 28.0, 31.4, 0, "tl")
+    # ── load-cell channels along the bottom edge (HX711 inputs face the connector)
     n_ch, cw, gap = 4, 11.0, 0.6
     x0 = (W - (n_ch * cw + (n_ch - 1) * gap)) / 2
     for n in range(1, 5):
         xl = x0 + (n - 1) * (cw + gap)
         U, Q, J = f"U{3 + n}", f"Q{n}", f"J{1 + n}"
         P(J, xl, H + 0.4, 0, "bl")
-        P(U, xl + cw / 2, 34.8, 90, "c")    # pins 1-8 (INA±) face the connector
+        P(U, xl + cw / 2, H - 15.2, 90, "c")    # pins 1-8 (INA±) face the connector
         x = xl + 0.2
         for ref, rot, w in [(Q, 0, 4.0), (f"R{7 + 2*n}", 90, 1.6), (f"R{8 + 2*n}", 90, 1.6), (f"C{4 + 4*n}", 90, 2.0)]:
-            P(ref, x, 27.2, rot, "tl"); x += w
+            P(ref, x, H - 22.8, rot, "tl"); x += w
         x = xl + 1.0
         for ref in [f"C{5 + 4*n}", f"C{6 + 4*n}", f"C{7 + 4*n}"]:
-            P(ref, x, 39.0, 0, "tl"); x += 3.1
-    # ── M2.5 holes in the corners (top-left one sits beside the module)
-    P("H1", 23.2, 3.2, 0, "c"); P("H2", W - 3.2, 3.2, 0, "c")
-    P("H3", 3.0, H - 3.0, 0, "c"); P("H4", W - 3.0, H - 3.0, 0, "c")
+            P(ref, x, H - 11.0, 0, "tl"); x += 3.1
+    # ── M4 holes in the four corners
+    for ref, (hx, hy) in zip(["H1", "H2", "H3", "H4"],
+                             [(HOLE, HOLE), (W - HOLE, HOLE), (HOLE, H - HOLE), (W - HOLE, H - HOLE)]):
+        P(ref, hx, hy, 0, "c")
 
 UNPLACED = set()
 

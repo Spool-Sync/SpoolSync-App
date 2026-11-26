@@ -4,7 +4,7 @@ KiCad 10 project for the spool scale. It's built around an ESP32-S3-WROOM-1 with
 
 ## Status
 - [x] Schematic: ERC clean (0 violations), and the exported netlist matches `tools/design.py`
-- [x] PCB placement: 58 × 50 mm, 4-layer, parts on one side, no courtyard overlaps (`renders/`)
+- [x] PCB placement: 65 × 65 mm square, 4-layer, parts on one side, 4× M4 holes, no courtyard overlaps (`renders/`)
 - [ ] Routing + DRC
 - [ ] Gerbers, BOM and CPL for PCBWay
 - [ ] Firmware: pin map + Cyphal/CAN-FD driver
@@ -21,7 +21,7 @@ KiCad 10 project for the spool scale. It's built around an ESP32-S3-WROOM-1 with
 Check: `kicad-cli sch erc --severity-all scale-board.kicad_sch`
 
 ## Board
-58 × 50 mm, 4 layers, all parts on the top side, 4× M2.5 corner holes. The ESP32 antenna overhangs the top edge by ~6 mm, which is Espressif's recommended layout, so keep the enclosure non-metallic there.
+65 × 65 mm square, 4 layers, all parts on the top side, 4× M4 corner holes (Ø4.3 mm, 4.8 mm from each edge, 55.4 mm centre-to-centre). The ESP32 antenna overhangs the top edge by ~6 mm, which is Espressif's recommended layout, so keep the enclosure non-metallic there.
 - Bottom edge: load cells J2–J5
 - Top edge: I2C J7 and NFC J6
 - Right edge: USB-C J1

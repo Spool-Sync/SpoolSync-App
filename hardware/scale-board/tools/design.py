@@ -197,7 +197,7 @@ R("R23", "4.7k", "+3V3", "I2C_SCL", b)
 
 b = block("Mechanical")
 for i in range(1, 5):
-    part(f"H{i}", "Mechanical:MountingHole", "M2.5", "MountingHole:MountingHole_2.7mm_M2.5", {}, block=b)
+    part(f"H{i}", "Mechanical:MountingHole", "M4", "MountingHole:MountingHole_4.3mm_M4", {}, block=b)
 
 POWER_NETS = {"GND": "power:GND", "+5V": "power:+5V", "+3V3": "power:+3V3", "VBUS": "power:VBUS"}
 PWR_FLAG_NETS = ["GND", "+5V", "VBUS", "AVDD1", "AVDD2", "AVDD3", "AVDD4"]  # nets driven only by passive pins

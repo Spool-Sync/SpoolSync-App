@@ -25551,7 +25551,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "M2.5"
+		(property "Value" "M4"
 			(at 388.62 308.61 0)
 			(effects
 				(font
@@ -25560,7 +25560,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "MountingHole:MountingHole_2.7mm_M2.5"
+		(property "Footprint" "MountingHole:MountingHole_4.3mm_M4"
 			(at 384.81 307.34 0)
 			(effects
 				(font
@@ -25605,7 +25605,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "M2.5"
+		(property "Value" "M4"
 			(at 412.75 308.61 0)
 			(effects
 				(font
@@ -25614,7 +25614,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "MountingHole:MountingHole_2.7mm_M2.5"
+		(property "Footprint" "MountingHole:MountingHole_4.3mm_M4"
 			(at 408.94 307.34 0)
 			(effects
 				(font
@@ -25659,7 +25659,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "M2.5"
+		(property "Value" "M4"
 			(at 435.61 308.61 0)
 			(effects
 				(font
@@ -25668,7 +25668,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "MountingHole:MountingHole_2.7mm_M2.5"
+		(property "Footprint" "MountingHole:MountingHole_4.3mm_M4"
 			(at 431.8 307.34 0)
 			(effects
 				(font
@@ -25713,7 +25713,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "M2.5"
+		(property "Value" "M4"
 			(at 458.47 308.61 0)
 			(effects
 				(font
@@ -25722,7 +25722,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "MountingHole:MountingHole_2.7mm_M2.5"
+		(property "Footprint" "MountingHole:MountingHole_4.3mm_M4"
 			(at 454.66 307.34 0)
 			(effects
 				(font
