@@ -5,13 +5,15 @@
   "main": "src/index.js",
   "type": "module",
   "scripts": {
-    "dev": "prisma migrate deploy && nodemon --env-file=.env src/index.js",
-    "start": "prisma migrate deploy && node src/index.js",
+    "dev": "node --env-file=.env src/cli/migrate.js && nodemon --env-file=.env src/index.js",
+    "start": "node src/cli/migrate.js && node src/index.js",
     "db:generate": "prisma generate",
-    "db:push": "prisma db push",
+    "db:migrate": "prisma migrate dev",
+    "db:migrate:deploy": "node src/cli/migrate.js",
     "db:seed": "node --env-file=.env prisma/seed.js",
     "db:studio": "prisma studio",
-    "create-admin": "node src/cli/create-admin.js"
+    "create-admin": "node src/cli/create-admin.js",
+    "test": "node --test test/"
   },
   "dependencies": {
     "@prisma/client": "^5.14.0",

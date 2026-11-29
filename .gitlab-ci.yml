@@ -61,6 +61,29 @@ validate:backend:
     - npx prisma generate
     - node --test test/
 
+# Fails when schema.prisma has changes that no committed migration captures
+# (make them with `npx prisma migrate dev --name <change>`).
+validate:migrations:
+  stage: validate
+  image: node:26-bookworm
+  tags: [hetzner-small]
+  needs: []
+  services:
+    - name: postgres:16-alpine
+      alias: shadowdb
+  variables:
+    POSTGRES_USER: shadow
+    POSTGRES_PASSWORD: shadow
+    POSTGRES_DB: shadow
+  script:
+    - cd backend
+    - npm ci
+    - >
+      npx prisma migrate diff --exit-code
+      --from-migrations prisma/migrations
+      --to-schema-datamodel prisma/schema.prisma
+      --shadow-database-url postgresql://shadow:shadow@shadowdb:5432/shadow
+
 validate:frontend:
   stage: validate
   image: node:26-bookworm
@@ -117,7 +140,8 @@ build:
     - docker push "$IMAGE:latest"
 
 # ---------------------------------------------------------------------------
-# deploy — Helm upgrade into the Prague cluster, then schema push (the backend creates the first admin itself)
+# deploy — Helm upgrade into the Prague cluster; the backend applies migrations
+# and creates the first admin itself on start
 # (same steps as deploy.sh).
 # ---------------------------------------------------------------------------
 
@@ -127,7 +151,7 @@ deploy:
   tags: [k3s-hetzner]
   interruptible: false
   resource_group: production
-  needs: [build, validate:backend, validate:frontend]
+  needs: [build, validate:backend, validate:migrations, validate:frontend]
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $SPOOLSYNC_REGISTRY_TOKEN'
     - if: '$CI_PIPELINE_SOURCE == "web" && $SPOOLSYNC_REGISTRY_TOKEN'
@@ -162,8 +186,12 @@ deploy:
         --set "secrets.syslogHost=$SYSLOG_HOST_VALUE" \
         --wait --timeout 5m
 
+      # Schema changes are applied by the backend container itself on start
+      # (src/cli/migrate.js → prisma migrate deploy), so --wait above already
+      # covers them. Never `prisma db push` here: it bypasses the migrations and
+      # can drop data. This only reports the result (read-only).
       kubectl exec -n "$NAMESPACE" deployment/"$RELEASE"-backend -- \
-        npx prisma db push --skip-generate --accept-data-loss
+        npx prisma migrate status
 
       # The backend creates the first administrator itself on first start, and
       # prints its password only to the backend pod's logs. Don't seed here: the

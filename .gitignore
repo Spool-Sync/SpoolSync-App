@@ -13,9 +13,6 @@ build/
 **/dist/
 **/build/
 
-# Prisma
-backend/prisma/migrations/
-
 # Logs
 *.log
 logs/

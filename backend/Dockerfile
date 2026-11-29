@@ -28,4 +28,6 @@ COPY . .
 
 EXPOSE 3000
 
-CMD ["sh", "-c", "npx prisma migrate deploy && node src/index.js"]
+# Schema changes only through committed migrations; src/cli/migrate.js also
+# baselines databases that were created with `prisma db push`.
+CMD ["sh", "-c", "node src/cli/migrate.js && node src/index.js"]
