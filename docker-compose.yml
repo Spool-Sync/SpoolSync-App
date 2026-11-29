@@ -45,6 +45,11 @@ services:
       SYSLOG_HOST: ${SYSLOG_HOST:-}
       FILE_STORAGE_PATH: /app/files
       VALKEY_URL: redis://valkey:6379
+      # First start only: the administrator created when there are no users.
+      # Leave INITIAL_ADMIN_PASSWORD empty to get a random one in the logs.
+      INITIAL_ADMIN_USERNAME: ${INITIAL_ADMIN_USERNAME:-}
+      INITIAL_ADMIN_EMAIL: ${INITIAL_ADMIN_EMAIL:-}
+      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-}
     volumes:
       - integrations_data:/app/integrations/printers
       - files_data:/app/files

@@ -10,7 +10,8 @@
     "db:generate": "prisma generate",
     "db:push": "prisma db push",
     "db:seed": "node --env-file=.env prisma/seed.js",
-    "db:studio": "prisma studio"
+    "db:studio": "prisma studio",
+    "create-admin": "node src/cli/create-admin.js"
   },
   "dependencies": {
     "@prisma/client": "^5.14.0",
