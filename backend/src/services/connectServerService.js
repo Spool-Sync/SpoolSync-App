@@ -509,9 +509,7 @@ export async function processEvent(printer, body) {
       message: String(message).slice(0, 500),
       platform: 'printer',
       meta: { printerId: printer.printerId, printerName: printer.name },
-    })
-      .then((log) => getIO()?.emit('log:new', log))
-      .catch(() => {});
+    }).catch(() => {}); // not broadcast: reading logs needs logs:view
     return;
   }
 

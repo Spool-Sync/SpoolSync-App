@@ -29,7 +29,8 @@ export function initWebsocket(httpServer) {
     );
 
     socket.onAny((event, ...args) => {
-      logger.info(`[ws:any] socket=${socket.id.slice(0, 6)} event=${event} payload=${JSON.stringify(args).slice(0, 300)}`);
+      // Event names only: payloads can carry client data and are not stored.
+      logger.debug(`[ws:any] socket=${socket.id.slice(0, 6)} event=${event}`);
     });
 
     // Per-socket camera unsubscribe functions: printerId → unsubFn
@@ -82,8 +83,9 @@ export function initWebsocket(httpServer) {
       const fn = level === 'error' ? logger.error : level === 'warn' ? logger.warn : logger.info;
       fn.call(logger, `[client:${socket.id.slice(0, 6)}][${platform}] ${message}`);
 
+      // Not broadcast: Socket.IO clients are not authenticated, and reading
+      // logs needs logs:view (GET /api/v1/logs).
       saveLog({ level, message, platform, meta, socketId: socket.id })
-        .then((log) => io?.emit('log:new', log))
         .catch((err) => logger.error(`[ws] log persist failed: ${err.message}`));
     });
 

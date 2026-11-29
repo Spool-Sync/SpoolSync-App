@@ -1,5 +1,6 @@
 import winston from 'winston';
 import Transport from 'winston-transport';
+import { redactText } from '../utils/redact.js';
 
 // Lazy-loaded to avoid circular imports and allow Prisma to initialise first.
 let _saveLog = null;
@@ -31,11 +32,19 @@ class DbTransport extends Transport {
   }
 }
 
+// Secrets never reach the console or the stored logs.
+const redact = winston.format((info) => {
+  info.message = redactText(info.message);
+  if (info.stack) info.stack = redactText(info.stack);
+  return info;
+});
+
 const logger = winston.createLogger({
   level: process.env.NODE_ENV === 'production' ? 'info' : 'debug',
   format: winston.format.combine(
     winston.format.timestamp(),
     winston.format.errors({ stack: true }),
+    redact(),
     winston.format.colorize(),
     winston.format.simple()
   ),

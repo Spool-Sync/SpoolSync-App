@@ -13,8 +13,14 @@ import { randomBytes } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { ALL_PERMISSIONS, PERMISSION_GROUPS } from '../utils/permissions.js';
 
-const VIEW_PERMISSIONS = PERMISSION_GROUPS.flatMap((g) => g.permissions.filter((p) => p.endsWith(':view')));
-const EDITOR_EXCLUDED = ['users:', 'roles:', 'settings:'];
+// Logs can hold other users' activity and printer data, so only the
+// Administrator role reads or clears them.
+const ADMIN_ONLY = ['logs:'];
+const isAdminOnly = (p) => ADMIN_ONLY.some((prefix) => p.startsWith(prefix));
+const VIEW_PERMISSIONS = PERMISSION_GROUPS.flatMap((g) =>
+  g.permissions.filter((p) => p.endsWith(':view') && !isAdminOnly(p))
+);
+const EDITOR_EXCLUDED = ['users:', 'roles:', 'settings:', ...ADMIN_ONLY];
 const EDITOR_PERMISSIONS = ALL_PERMISSIONS.filter(
   (p) => !EDITOR_EXCLUDED.some((prefix) => p.startsWith(prefix))
 );
@@ -28,12 +34,12 @@ export const SYSTEM_ROLES = [
   },
   {
     name: 'Editor',
-    description: 'Can create and edit most resources; no user/role/settings management',
+    description: 'Can create and edit most resources; no user/role/settings management or logs',
     permissions: EDITOR_PERMISSIONS,
   },
   {
     name: 'Viewer',
-    description: 'Read-only access to all resources',
+    description: 'Read-only access to all resources except logs',
     permissions: VIEW_PERMISSIONS,
   },
 ];

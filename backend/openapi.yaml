@@ -117,7 +117,7 @@ tags:
   - name: Files
     description: Print file library (G-code and binary G-code) and sending files to printers.
   - name: Logs
-    description: Client application logs.
+    description: Server, printer and client application logs. Reading needs `logs:view`, clearing `logs:delete`.
   - name: Settings
     description: Fleet-wide settings, such as the OpenTelemetry relay.
   - name: Prusa Connect
@@ -4947,8 +4947,8 @@ paths:
       operationId: listAppLogs
       security:
         - bearerAuth: []
-      summary: List client application logs
-      description: Requires an authenticated caller (any role). Newest first. Use `before` (an ISO timestamp) as a cursor to load older entries.
+      summary: List application logs
+      description: Requires `logs:view`. Newest first. Use `before` (an ISO timestamp) as a cursor to load older entries. Passwords, tokens and `Authorization` values in messages and `meta` are replaced with `[REDACTED]`.
       parameters:
         - name: level
           in: query
@@ -4959,7 +4959,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [ios, android, web]
+            enum: [ios, android, web, server, printer]
         - name: search
           in: query
           description: Text to match in the log message.
@@ -4970,6 +4970,7 @@ paths:
           schema:
             type: integer
             minimum: 1
+            maximum: 2000
             default: 200
         - name: before
           in: query
@@ -4988,18 +4989,22 @@ paths:
                   $ref: '#/components/schemas/AppLog'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
     delete:
       tags: [Logs]
       operationId: clearAppLogs
       security:
         - bearerAuth: []
-      summary: Clear all client logs
-      description: Requires an authenticated caller (any role). Deletes every stored client log entry.
+      summary: Clear all logs
+      description: Requires `logs:delete`. Deletes every stored log entry.
       responses:
         '204':
           $ref: '#/components/responses/NoContent'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
 
   # ─── Settings ────────────────────────────────────────────────────────────
   /settings/otel:
@@ -6707,7 +6712,7 @@ components:
           type: string
         platform:
           type: [string, 'null']
-          enum: [ios, android, web, null]
+          enum: [ios, android, web, server, printer, null]
         meta:
           type: [object, 'null']
           additionalProperties: true
