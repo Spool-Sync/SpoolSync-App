@@ -38,10 +38,10 @@ async function submit() {
   try {
     const payload = { email: email.value, password: password.value };
     if (needsOtp.value) payload.otp = otp.value;
-    await apiClient.post("/printers/prusa-connect/login", payload);
+    await apiClient.post("/prusa-connect/login", payload);
     success.value = true;
   } catch (err) {
-    const msg = err.response?.data?.message || err.message;
+    const msg = err.response?.data?.message || err.response?.data?.error || err.message;
     if (err.response?.status === 403 && msg?.includes("OTP")) {
       needsOtp.value = true;
       error.value = "2FA required — enter your code above.";

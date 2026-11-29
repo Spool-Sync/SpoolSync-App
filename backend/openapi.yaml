@@ -5054,7 +5054,7 @@ paths:
       tags: ['Prusa Connect']
       operationId: loginPrusaConnect
       summary: Sign in to a Prusa Connect account
-      description: Authenticated with the SpoolSync bearer token. Logs in to Prusa Connect in the browser-less login flow and stores the account token. Send `otp` if the account has two-factor authentication. Failures return `400` with an `error` field.
+      description: Requires `settings:edit`. Logs in to Prusa Connect in the browser-less login flow and stores the account token on the server. The token is never returned. Send `otp` if the account has two-factor authentication. Failures return `400` with an `error` field.
       security:
         - bearerAuth: []
       requestBody:
@@ -5096,38 +5096,37 @@ paths:
                 properties:
                   error:
                     type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
       x-internal: true
 
   /prusa-connect/token:
     get:
       tags: ['Prusa Connect']
       operationId: getPrusaConnectToken
-      summary: Get the stored Prusa Connect account token
-      description: Authenticated with the SpoolSync bearer token. Returns the stored account token, or `404` when there is none. Treat the token as a secret.
+      summary: Check whether a Prusa Connect account token is stored
+      description: Requires `settings:view`. Reports whether a Prusa Connect account login is stored. The token itself never leaves the server.
       security:
         - bearerAuth: []
       responses:
         '200':
-          description: The account token.
+          description: Whether a token is stored.
           content:
             application/json:
               schema:
                 type: object
-                required: [token]
+                required: [hasToken]
                 properties:
-                  token:
-                    type: string
-                    description: Prusa Connect account token. Secret.
-        '404':
-          description: No token stored.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [error]
-                properties:
-                  error:
-                    type: string
+                  hasToken:
+                    type: boolean
+              example:
+                hasToken: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
       x-internal: true
 
   /prusa-connect/printers/{printerId}/register/start:
@@ -5137,7 +5136,7 @@ paths:
       tags: ['Prusa Connect']
       operationId: startPrusaConnectRegistration
       summary: Start linking a printer to Prusa Connect
-      description: Authenticated with the SpoolSync bearer token. Single-connection mode. The backend registers the printer with Prusa Connect using its stored fingerprint. The returned code is typed into the Prusa app or site to link the printer. The printer must have connected to SpoolSync first.
+      description: Requires `printers:edit`. Single-connection mode. The backend registers the printer with Prusa Connect using its stored fingerprint. The returned code is typed into the Prusa app or site to link the printer. The printer must have connected to SpoolSync first.
       security:
         - bearerAuth: []
       responses:
@@ -5171,6 +5170,10 @@ paths:
                 properties:
                   error:
                     type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
       x-internal: true
 
   /prusa-connect/printers/{printerId}/register/poll:
@@ -5180,7 +5183,7 @@ paths:
       tags: ['Prusa Connect']
       operationId: pollPrusaConnectRegistration
       summary: Check whether a printer's Prusa Connect link is done
-      description: "Authenticated with the SpoolSync bearer token. Returns `linked: true` once Prusa issues a device token. The token is stored, and proxying starts at once if the printer is connected."
+      description: "Requires `printers:edit`. Returns `linked: true` once Prusa issues a device token. The token is stored on the server and never returned. Proxying starts at once if the printer is connected."
       security:
         - bearerAuth: []
       requestBody:
@@ -5225,6 +5228,10 @@ paths:
                 properties:
                   error:
                     type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
       x-internal: true
 
   # ─── Slicer (PrusaSlicer bridge) ─────────────────────────────────────────
@@ -6249,7 +6256,7 @@ components:
     Printer:
       type: object
       required: [printerId, name, type, status]
-      description: A printer, with its spool holders and feature list.<!-- internal --> The Prusa Connect account token is never returned.<!-- /internal -->
+      description: A printer, with its spool holders and feature list. Secrets are never returned, in API responses or in socket events. That includes the printer callback token hash and the internal command queue.<!-- internal --> The Prusa Connect device token is never returned either. `prusaProxy.enabled` reports whether one is stored.<!-- /internal -->
       properties:
         printerId:
           type: string
