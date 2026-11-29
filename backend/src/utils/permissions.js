@@ -65,6 +65,11 @@ export const PERMISSION_GROUPS = [
     permissions: ['settings:view', 'settings:edit'],
   },
   {
+    group: 'logs',
+    label: 'Logs',
+    permissions: ['logs:view', 'logs:delete'],
+  },
+  {
     group: 'files',
     label: 'Print Files',
     permissions: ['files:view', 'files:upload', 'files:delete', 'files:print'],

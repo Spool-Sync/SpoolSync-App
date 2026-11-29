@@ -5,6 +5,7 @@ import passport from 'passport';
 import cookieParser from 'cookie-parser';
 
 import { configurePassport } from './middleware/auth.js';
+import { redactText } from './utils/redact.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import apiRoutes from './routes/index.js';
 import connectRouter from './routes/connect.js';
@@ -21,6 +22,8 @@ app.use(helmet());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
+// Some browser endpoints take the JWT as ?token=; keep it out of the request log.
+morgan.token('url', (req) => redactText(req.originalUrl || req.url));
 app.use(morgan('dev', { skip: (req) => req.path === '/health' }));
 
 configurePassport(passport);
