@@ -9,6 +9,7 @@ import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import apiRoutes from './routes/index.js';
 import connectRouter from './routes/connect.js';
 import fileProxyRouter from './routes/fileProxy.js';
+import openapiRouter from './routes/openapi.js';
 
 const app = express();
 
@@ -32,6 +33,8 @@ app.use('/f', fileProxyRouter);
 
 app.get('/health', (_req, res) => res.json({ status: 'ok' }));
 app.get('/api/version', (_req, res) => res.json({ version: process.env.APP_VERSION || 'dev' }));
+// OpenAPI document (backend/openapi.yaml). Public and DB-free.
+app.use('/api', openapiRouter);
 
 app.use(notFoundHandler);
 app.use(errorHandler);
