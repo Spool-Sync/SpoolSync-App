@@ -2556,7 +2556,7 @@ paths:
       security:
         - bearerAuth: []
       summary: Update a printer
-      description: Requires `printers:edit`.
+      description: Requires `printers:edit`. Secrets in `connectionDetails` are write-only. Leave a secret out, or send it empty, to keep the stored value.
       requestBody:
         required: true
         content:
@@ -6338,7 +6338,14 @@ components:
           description: Printer type, such as `prusa_mk4`.<!-- internal --> Connect-server printers use `prusalink_connect_server`.<!-- /internal -->
         connectionDetails:
           type: object
-          description: Connection settings for the printer. Shape depends on the printer type.
+          description: Connection settings for the printer. Shape depends on the printer type. Secret fields are write-only and never returned. A field is secret when its name looks like a credential (such as `apiKey`, `password`, `token` or `secret`) or the integration config declares it as type `password`. `secretFieldsSet` lists the secret fields that have a stored value.
+          properties:
+            secretFieldsSet:
+              type: array
+              description: Names of the secret fields that are stored for this printer, such as `["apiKey"]`. Their values are not returned.
+              items:
+                type: string
+          additionalProperties: true
         status:
           $ref: '#/components/schemas/PrinterStatus'
         currentJobDetails:
@@ -6352,6 +6359,7 @@ components:
           type: [integer, 'null']
         cameraUrl:
           type: [string, 'null']
+          description: Camera stream URL. A password in the URL is masked as `********`.
         timelapseConfig:
           type: [object, 'null']
           description: Recording settings. `mode` is DISABLED, TIMELAPSE or PRINT. `enabled` is derived from mode.
@@ -6393,8 +6401,11 @@ components:
           type: string
         connectionDetails:
           type: object
+          description: Connection settings for the printer type. On update, a secret field (such as `apiKey` or `password`) that is left out or sent as an empty string or null keeps its stored value. Only a non-empty value replaces it. `secretFieldsSet` is ignored. Other fields replace the stored connection details.
+          additionalProperties: true
         cameraUrl:
           type: string
+          description: Camera stream URL. On update, sending back the masked URL from a response keeps the stored URL and its password.
         connectMode:
           type: string
 

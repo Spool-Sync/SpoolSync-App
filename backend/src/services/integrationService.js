@@ -1,6 +1,7 @@
 import { readdir, readFile, copyFile } from "fs/promises";
 import path from "path";
 import { fileURLToPath } from "url";
+import { resetSecretKeyCache } from "../utils/connectionSecrets.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const INTEGRATIONS_DIR = path.resolve(__dirname, "../../integrations/printers");
@@ -76,6 +77,7 @@ export async function installConfig(uploadedFilePath) {
 
   const dest = path.join(INTEGRATIONS_DIR, `${config.id}.json`);
   await copyFile(uploadedFilePath, dest);
+  resetSecretKeyCache();
   return { id: config.id, name: config.name, installed: true };
 }
 

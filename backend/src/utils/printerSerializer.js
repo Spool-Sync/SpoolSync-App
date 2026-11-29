@@ -4,7 +4,12 @@
 //   prusaConnectToken — Prusa Connect device token brokered for the printer
 //                       (reported only as prusaProxy.enabled)
 //   pendingCommand    — internal command queue for the telemetry POST reply
+// and makes integration credentials write-only:
+//   connectionDetails — secret fields (apiKey, password, ...) removed; the keys
+//                       of stored ones listed in connectionDetails.secretFieldsSet
+//   cameraUrl         — an embedded password masked
 import { getProxyStatus } from '../services/prusaUpstreamService.js';
+import { redactConnectionDetails, redactCameraUrl } from './connectionSecrets.js';
 
 export const PRINTER_SECRET_FIELDS = ['printerTokenHash', 'prusaConnectToken', 'pendingCommand'];
 
@@ -16,6 +21,8 @@ export function toPublicPrinter(printer) {
   if ('prusaConnectToken' in printer && rest.printerId) {
     rest.prusaProxy = { enabled: !!prusaConnectToken, ...getProxyStatus(rest.printerId) };
   }
+  if ('connectionDetails' in rest) rest.connectionDetails = redactConnectionDetails(rest.connectionDetails);
+  if ('cameraUrl' in rest) rest.cameraUrl = redactCameraUrl(rest.cameraUrl);
   return rest;
 }
 

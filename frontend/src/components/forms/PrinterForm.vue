@@ -33,10 +33,12 @@
             v-model="formData.connectionDetails[field.key]"
             :label="field.label"
             :type="field.type === 'password' ? 'password' : 'text'"
-            :placeholder="field.placeholder"
-            :hint="field.hint"
-            :persistent-hint="!!field.hint"
-            :required="field.required"
+            :placeholder="isSavedSecret(field.key) ? SAVED_PLACEHOLDER : field.placeholder"
+            :hint="isSavedSecret(field.key) ? SAVED_HINT : field.hint"
+            :persistent-hint="isSavedSecret(field.key) || !!field.hint"
+            :persistent-placeholder="isSavedSecret(field.key)"
+            :required="field.required && !isSavedSecret(field.key)"
+            autocomplete="off"
             variant="outlined"
             density="compact"
             class="mb-2"
@@ -57,6 +59,11 @@
             v-model="formData.connectionDetails.apiKey"
             label="API Key"
             type="password"
+            :placeholder="isSavedSecret('apiKey') ? SAVED_PLACEHOLDER : undefined"
+            :hint="isSavedSecret('apiKey') ? SAVED_HINT : undefined"
+            :persistent-hint="isSavedSecret('apiKey')"
+            :persistent-placeholder="isSavedSecret('apiKey')"
+            autocomplete="off"
             variant="outlined"
             density="compact"
             class="mb-2"
@@ -72,6 +79,8 @@
           variant="outlined"
           density="compact"
           prepend-inner-icon="mdi-camera"
+          :hint="cameraPasswordMasked ? 'The saved password is hidden. Keep ******** to keep it, or type the full URL to change it.' : undefined"
+          :persistent-hint="cameraPasswordMasked"
           clearable
         />
       </v-form>
@@ -98,12 +107,37 @@ const printerStore = usePrinterStore();
 const saving = ref(false);
 const integrationTypes = ref([]);
 
+// Secrets in connectionDetails are write-only: the API never returns them,
+// only their names in connectionDetails.secretFieldsSet. A saved secret shows
+// as an empty input; leaving it blank keeps the stored value on the server.
+const SAVED_PLACEHOLDER = 'Saved — leave blank to keep';
+const SAVED_HINT = 'A value is saved. Type a new one to replace it.';
+const { secretFieldsSet = [], ...initialDetails } = props.printer?.connectionDetails || {};
+const savedSecrets = new Set(props.printer ? secretFieldsSet : []);
+
 const formData = reactive({
   name: props.printer?.name || '',
   type: props.printer?.type || '',
-  connectionDetails: { ...(props.printer?.connectionDetails || {}) },
+  connectionDetails: { ...initialDetails },
   cameraUrl: props.printer?.cameraUrl || '',
 });
+
+function isSavedSecret(key) {
+  return savedSecrets.has(key) && !formData.connectionDetails[key];
+}
+
+const cameraPasswordMasked = computed(() => (formData.cameraUrl || '').includes(':********@'));
+
+// Send a secret only when the user typed one.
+function buildPayload() {
+  const connectionDetails = {};
+  for (const [key, value] of Object.entries(formData.connectionDetails)) {
+    if (key === 'secretFieldsSet') continue;
+    if (savedSecrets.has(key) && (value === '' || value == null)) continue;
+    connectionDetails[key] = value;
+  }
+  return { ...formData, connectionDetails };
+}
 
 const selectedIntegration = computed(() =>
   integrationTypes.value.find((t) => t.id === formData.type) || null,
@@ -125,9 +159,9 @@ async function handleSubmit() {
   saving.value = true;
   try {
     if (props.printer) {
-      await printerStore.updatePrinter(props.printer.printerId, formData);
+      await printerStore.updatePrinter(props.printer.printerId, buildPayload());
     } else {
-      await printerStore.createPrinter(formData);
+      await printerStore.createPrinter(buildPayload());
     }
     emit('saved');
   } finally {

@@ -11,6 +11,7 @@ import {
   queueFilamentChange,
   queueFilamentPush,
 } from './connectServerService.js';
+import { mergeConnectionDetails, cleanConnectionDetails, mergeCameraUrl } from '../utils/connectionSecrets.js';
 
 const prisma = new PrismaClient();
 
@@ -29,6 +30,9 @@ const printerInclude = {
 };
 
 export async function create(data) {
+  if (data?.connectionDetails !== undefined) {
+    data = { ...data, connectionDetails: cleanConnectionDetails(data.connectionDetails) };
+  }
   const printer = await prisma.printer.create({
     data,
     include: printerInclude,
@@ -57,8 +61,22 @@ export async function getById(printerId) {
   return _withFeatures(printer);
 }
 
-export async function update(printerId, data) {
-  const printer = await prisma.printer.update({ where: { printerId }, data, include: printerInclude });
+// Secrets in connectionDetails (and a cameraUrl password) are write-only: the
+// client never sees them, so a missing/blank secret — or the masked cameraUrl
+// echoed back — keeps the stored value (utils/connectionSecrets.js).
+export async function update(printerId, data, db = prisma) {
+  if (data?.connectionDetails !== undefined || data?.cameraUrl !== undefined) {
+    const stored = await db.printer.findUniqueOrThrow({
+      where: { printerId },
+      select: { connectionDetails: true, cameraUrl: true },
+    });
+    data = { ...data };
+    if (data.connectionDetails !== undefined) {
+      data.connectionDetails = mergeConnectionDetails(stored.connectionDetails, data.connectionDetails);
+    }
+    if (data.cameraUrl !== undefined) data.cameraUrl = mergeCameraUrl(stored.cameraUrl, data.cameraUrl);
+  }
+  const printer = await db.printer.update({ where: { printerId }, data, include: printerInclude });
   getIO()?.emit('printer:updated', printer);
   return printer;
 }
