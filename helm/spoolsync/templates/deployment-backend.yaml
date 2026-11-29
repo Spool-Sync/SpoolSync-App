@@ -56,6 +56,10 @@ spec:
               value: "redis://{{ include "spoolsync.fullname" . }}-valkey:6379"
             - name: FILE_STORAGE_PATH
               value: {{ .Values.fileStorage.mountPath | quote }}
+            {{- range $name, $value := .Values.backend.extraEnv }}
+            - name: {{ $name }}
+              value: {{ $value | quote }}
+            {{- end }}
           volumeMounts:
             - name: files
               mountPath: {{ .Values.fileStorage.mountPath | quote }}

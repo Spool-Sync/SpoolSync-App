@@ -25,6 +25,10 @@ backend:
     NODE_OPTIONS: "--max-old-space-size=768"
     JWT_EXPIRES_IN: 7d
     PORT: "3000"
+  # Extra environment variables for the backend, as NAME: value.
+  # Example: ESP32_ALLOW_LEGACY_REPORTS: "true" while scales are re-provisioned
+  # with device tokens.
+  extraEnv: {}
 
 frontend:
   image:
