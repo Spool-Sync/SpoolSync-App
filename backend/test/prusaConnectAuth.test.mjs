@@ -7,7 +7,7 @@ import prusaConnectRouter, { createPrusaConnectRouter } from '../src/routes/prus
 import { requirePermission } from '../src/middleware/auth.js';
 import { storeToken } from '../src/utils/tokenStore.js';
 import { toPublicPrinter, toPublicHolder, PRINTER_SECRET_FIELDS } from '../src/utils/printerSerializer.js';
-import { initWebsocket, getIO } from '../src/websocket/index.js';
+import { initWebsocket, getIO, closeWebsocket } from '../src/websocket/index.js';
 
 const SECRET = 'eyJ-prusa-connect-account-token-SECRET';
 
@@ -147,21 +147,21 @@ test('a printer response has no printerTokenHash, Prusa token or pending command
 
 test('printer socket broadcasts are stripped of secrets', async () => {
   const server = createServer();
-  initWebsocket(server);
-  const io = getIO();
+  const ioServer = initWebsocket(server);
   const sent = [];
-  io.sockets.emit = (ev, ...args) => { sent.push([ev, ...args]); return true; };
+  ioServer.to = (room) => ({ emit: (ev, ...args) => { sent.push([ev, ...args, room]); return true; } });
   try {
+    const io = getIO();
     io.emit('printer:updated', RAW_PRINTER);
     io.emit('printer:created', RAW_PRINTER);
-    io.emit('log:new', { printerTokenHash: 'kept, not a printer event' });
+    io.emit('spool:updated', { printerTokenHash: 'kept, not a printer event' });
     assert.equal(sent.length, 3);
     assertNoSecrets(sent[0][1]);
     assertNoSecrets(sent[1][1]);
     assert.equal(sent[0][1].name, 'Workshop MK4');
     assert.equal(sent[2][1].printerTokenHash, 'kept, not a printer event');
   } finally {
-    io.close();
+    await closeWebsocket();
     server.close();
   }
 });

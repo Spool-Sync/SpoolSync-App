@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
 import apiClient from '@/services/apiClient';
+import { websocketService } from '@/services/websocketService';
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref(null);
@@ -47,6 +48,7 @@ export const useAuthStore = defineStore('auth', () => {
       user.value = null;
       preferences.value = { favoriteBrands: [], ingestStationId: null, useIngestMode: false, defaultScaleId: null, autoOpenOnScale: true, spoolSortBy: 'createdAt', spoolSortOrder: 'desc', tableGroupBy: 'material' };
       localStorage.removeItem('token');
+      websocketService.disconnect();
     }
   }
 

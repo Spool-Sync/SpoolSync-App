@@ -26,7 +26,12 @@
             <div class="text-caption text-medium-emphasis">Last Seen</div>
             <div class="text-body-2">{{ device.lastSeen ? new Date(device.lastSeen).toLocaleString() : '—' }}</div>
           </v-col>
-          <v-col cols="12" sm="3" class="d-flex align-end justify-end">
+          <v-col cols="12" sm="3" class="d-flex align-end justify-end ga-2 flex-wrap">
+            <v-btn variant="tonal" size="small" prepend-icon="mdi-key-variant"
+              :color="device.hasDeviceToken ? undefined : 'warning'"
+              @click="showTokenConfirm = true">
+              {{ device.hasDeviceToken ? 'New Token' : 'Issue Token' }}
+            </v-btn>
             <v-btn variant="tonal" size="small" prepend-icon="mdi-pencil"
               @click="editingName = device.name; showRename = true">
               Rename
@@ -177,6 +182,32 @@
       </v-card>
     </v-dialog>
 
+    <!-- Device report token -->
+    <v-dialog v-model="showTokenConfirm" max-width="460">
+      <v-card rounded="xl">
+        <v-card-title class="pa-4">Device report token</v-card-title>
+        <v-card-text v-if="!newDeviceToken">
+          <p v-if="!device.hasDeviceToken" class="mb-2">
+            This device has no report token, so SpoolSync refuses its reports.
+          </p>
+          <p>
+            Issue a new token for this device. Any previous token stops working,
+            and the device must be re-provisioned with the new one.
+          </p>
+        </v-card-text>
+        <v-card-text v-else>
+          <p class="mb-2">Copy this token now. It is not shown again.</p>
+          <v-text-field :model-value="newDeviceToken" readonly variant="outlined" density="compact"
+            style="font-family: monospace" append-inner-icon="mdi-content-copy" @click:append-inner="copyToken" />
+        </v-card-text>
+        <v-card-actions class="pa-4 pt-0">
+          <v-spacer />
+          <v-btn @click="closeToken">{{ newDeviceToken ? 'Done' : 'Cancel' }}</v-btn>
+          <v-btn v-if="!newDeviceToken" color="primary" :loading="saving" @click="issueToken">Issue Token</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
     <!-- Add / Configure channel dialog -->
     <v-dialog v-model="showAddChannel" max-width="600">
       <SpoolHolderForm
@@ -215,6 +246,32 @@ const showRename = ref(false);
 const showAddChannel = ref(false);
 const pendingDetectedChannel = ref(null);
 const editingName = ref('');
+const showTokenConfirm = ref(false);
+const newDeviceToken = ref('');
+
+async function issueToken() {
+  saving.value = true;
+  try {
+    newDeviceToken.value = await deviceStore.regenerateToken(device.value.deviceId);
+    device.value = { ...device.value, hasDeviceToken: true };
+  } catch (e) {
+    uiStore.notify({ message: e.response?.data?.message || 'Could not issue a token', type: 'error' });
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function copyToken() {
+  try {
+    await navigator.clipboard.writeText(newDeviceToken.value);
+    uiStore.notify({ message: 'Token copied', type: 'success' });
+  } catch { /* clipboard unavailable */ }
+}
+
+function closeToken() {
+  showTokenConfirm.value = false;
+  newDeviceToken.value = '';
+}
 const saving = ref(false);
 
 const channelHeaders = [

@@ -16,7 +16,7 @@ import logger from '../middleware/logger.js';
 const prisma = new PrismaClient();
 
 /** SHA-256 hex digest of a token string. */
-function hashToken(token) {
+export function hashToken(token) {
   return createHash('sha256').update(token).digest('hex');
 }
 
