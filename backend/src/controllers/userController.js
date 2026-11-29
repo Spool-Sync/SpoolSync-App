@@ -1,13 +1,26 @@
 import * as userService from '../services/userService.js';
+import * as appSettingsService from '../services/appSettingsService.js';
 
-export async function register(req, res, next) {
-  try {
-    const user = await userService.register(req.body);
-    res.status(201).json(user);
-  } catch (err) {
-    next(err);
-  }
+export const REGISTRATION_DISABLED = 'Registration is disabled';
+
+// Public sign-up is closed unless an administrator has turned it on in
+// Settings. The services are parameters so the gate can be tested without a
+// database.
+export function createRegisterHandler({ settings = appSettingsService, users = userService } = {}) {
+  return async function register(req, res, next) {
+    try {
+      if (!(await settings.isRegistrationEnabled())) {
+        return res.status(403).json({ error: REGISTRATION_DISABLED, message: REGISTRATION_DISABLED });
+      }
+      const user = await users.register(req.body);
+      res.status(201).json(user);
+    } catch (err) {
+      next(err);
+    }
+  };
 }
+
+export const register = createRegisterHandler();
 
 export async function login(req, res, next) {
   try {

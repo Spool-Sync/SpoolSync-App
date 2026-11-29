@@ -245,6 +245,30 @@
           </v-card-text>
         </v-card>
 
+        <!-- Self-service registration (settings:edit) -->
+        <v-card v-if="canEditSettings" rounded="xl" class="mb-4">
+          <v-card-title class="pa-4 pb-2 d-flex align-center gap-2">
+            <v-icon color="primary">mdi-account-plus</v-icon>
+            Registration
+          </v-card-title>
+          <v-card-text>
+            <v-switch
+              v-model="registrationEnabled"
+              label="Allow anyone to create an account"
+              color="primary"
+              inset
+              density="compact"
+              hide-details
+              :loading="savingRegistration"
+              :disabled="savingRegistration"
+              @update:model-value="saveRegistration"
+            />
+            <div class="text-caption text-medium-emphasis mt-2">
+              When off, the sign-in page shows no "Create account" option and only an administrator can add users.
+            </div>
+          </v-card-text>
+        </v-card>
+
         <!-- OIDC SSO Config (admin only) -->
         <v-card v-if="authStore.isAdmin" rounded="xl" class="mb-4">
           <v-card-title class="pa-4 pb-2 d-flex align-center gap-2">
@@ -601,6 +625,28 @@ const callbackCopied = ref(false);
 
 const oidcCallbackUrl = computed(() => `${window.location.origin}/api/v1/auth/oidc/callback`);
 
+// Self-service registration (public POST /users/register), off by default.
+const canEditSettings = computed(() => authStore.hasPermission('settings:edit'));
+const registrationEnabled = ref(false);
+const savingRegistration = ref(false);
+
+async function saveRegistration(value) {
+  savingRegistration.value = true;
+  try {
+    const { data } = await apiClient.put('/settings/registration', { registrationEnabled: !!value });
+    registrationEnabled.value = data.registrationEnabled === true;
+    uiStore.notify({
+      message: registrationEnabled.value ? 'Registration opened' : 'Registration closed',
+      type: 'success',
+    });
+  } catch (err) {
+    registrationEnabled.value = !value;
+    uiStore.notify({ message: err.response?.data?.message || 'Failed to save registration setting', type: 'error' });
+  } finally {
+    savingRegistration.value = false;
+  }
+}
+
 function copyCallbackUrl() {
   navigator.clipboard.writeText(oidcCallbackUrl.value);
   callbackCopied.value = true;
@@ -620,6 +666,15 @@ onMounted(async () => {
 
   const { data } = await apiClient.get('/integrations/types');
   integrations.value = data;
+
+  if (canEditSettings.value) {
+    try {
+      const { data: reg } = await apiClient.get('/settings/registration');
+      registrationEnabled.value = reg.registrationEnabled === true;
+    } catch {
+      // leave the switch off
+    }
+  }
 
   if (authStore.isAdmin) {
     try {

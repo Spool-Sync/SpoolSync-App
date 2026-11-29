@@ -431,3 +431,15 @@ model OtelConfig {
 
   @@map("otel_configs")
 }
+
+// App-wide settings (singleton: the only row has id = 1).
+//
+// registrationEnabled gates public sign-up (POST /users/register). Off by
+// default: accounts are created by an administrator until it is turned on.
+model AppSettings {
+  id                  Int      @id @default(1)
+  registrationEnabled Boolean  @default(false)
+  updatedAt           DateTime @default(now()) @updatedAt
+
+  @@map("app_settings")
+}

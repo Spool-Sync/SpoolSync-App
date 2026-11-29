@@ -247,6 +247,25 @@ paths:
                   enabled:
                     type: boolean
 
+  /auth/registration:
+    get:
+      tags: [Auth]
+      operationId: getRegistrationStatus
+      summary: Check whether self-service registration is open
+      description: Public. Lets the sign-in page decide whether to offer "Create account". Registration is closed by default; an administrator opens it with `PUT /settings/registration`.
+      security: []
+      responses:
+        '200':
+          description: Registration status.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled]
+                properties:
+                  enabled:
+                    type: boolean
+
   /auth/oidc:
     get:
       tags: [Auth]
@@ -357,7 +376,7 @@ paths:
       tags: [Users]
       operationId: registerUser
       summary: Register a new account
-      description: Public. Creates a local account with a bcrypt-hashed password and returns the new user. It does not sign the user in.
+      description: Public, but only while an administrator has opened registration (`PUT /settings/registration`; closed by default, check with `GET /auth/registration`). Creates a local account with a bcrypt-hashed password and returns the new user. It does not sign the user in. When registration is closed it returns `403 {"error":"Registration is disabled"}`.
       security: []
       requestBody:
         required: true
@@ -374,6 +393,19 @@ paths:
                 $ref: '#/components/schemas/User'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '403':
+          description: Registration is disabled.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error:
+                    type: string
+                    example: Registration is disabled
+                  message:
+                    type: string
         '409':
           $ref: '#/components/responses/Conflict'
 
@@ -5113,6 +5145,52 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
 
+  /settings/registration:
+    get:
+      tags: [Settings]
+      operationId: getRegistrationSettings
+      security:
+        - bearerAuth: []
+      summary: Get the self-service registration setting
+      description: Requires `settings:view`.
+      responses:
+        '200':
+          description: Registration setting.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegistrationSettings'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    put:
+      tags: [Settings]
+      operationId: updateRegistrationSettings
+      security:
+        - bearerAuth: []
+      summary: Open or close self-service registration
+      description: Requires `settings:edit`. While `registrationEnabled` is false (the default), `POST /users/register` returns 403.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegistrationSettings'
+      responses:
+        '200':
+          description: Updated setting.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegistrationSettings'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
   # ─── Prusa Connect (account and device brokering) ────────────────────────
   /prusa-connect/login:
     post:
@@ -6830,6 +6908,14 @@ components:
         updatedAt:
           type: string
           format: date-time
+
+    RegistrationSettings:
+      type: object
+      required: [registrationEnabled]
+      properties:
+        registrationEnabled:
+          type: boolean
+          description: Whether anyone may create an account with `POST /users/register`. Default false.
 
     OtelConfigInput:
       type: object
