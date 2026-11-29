@@ -14,12 +14,14 @@ info:
 
     Base URL: `https://<your-host>/api/v1`. Paths in this document are relative to
     that base, except for the few routes marked with their own server (`/health`,
-    `/api/version`, `/api/openapi.*`, `/p/*` and `/f/*`).
+    `/api/version`, `/api/openapi.*`<!-- internal -->, `/p/*` and `/f/*`<!-- /internal -->).
 
+    <!-- internal -->
     Operations marked `x-internal` cover printer-facing protocols, Prusa Connect
     brokering, the PrusaSlicer bridge, firmware update and flash, and endpoints
     that only work for printers in `connect_server` mode. They are documented
     here for maintainers. The public documentation renderer hides them.
+    <!-- /internal -->
 
     ### Authentication
 
@@ -36,9 +38,11 @@ info:
     - **Query-string JWT (browser media only).** A few routes that a browser loads
       through `<img>`, `<video>` or a download link accept `?token=<jwt>` instead
       of a header. These routes do not accept API tokens.
+    <!-- internal -->
     - **Printer headers (printer-facing routes).** Connect-server firmware
       authenticates with the `Fingerprint` and `Token` headers. These routes are
       marked `x-internal`.
+    <!-- /internal -->
 
     Cookies are not used for API authentication. The `oidc_state` cookie exists only
     during the OIDC redirect round trip.
@@ -53,7 +57,7 @@ info:
     ### Errors
 
     Errors are JSON objects with a `message` field. Some legacy routes, mainly
-    under `/p`, `/prusa-connect` and `/filament-types`, return `error` instead.
+    under <!-- internal -->`/p`, `/prusa-connect` and <!-- /internal -->`/filament-types`, return `error` instead.
 
     | Status | When |
     | --- | --- |
@@ -62,7 +66,7 @@ info:
     | 403 | Authenticated, but missing a required permission. |
     | 404 | Unknown route (`Route not found: ...`), or a record that does not exist. |
     | 409 | A unique constraint was violated, or a service reported a conflict. |
-    | 502 | The OpenTelemetry collector failed (`/printer-callbacks/otel/*`). |
+    <!-- internal -->| 502 | The OpenTelemetry collector failed (`/printer-callbacks/otel/*`). |<!-- /internal -->
     | 500 | Any other failure. |
 
     The server adds a `stack` field to error bodies unless `NODE_ENV=production`.
@@ -1288,7 +1292,7 @@ paths:
       security:
         - bearerAuth: []
       summary: Page through filament types
-      description: Requires `filament_types:view`. Offset-paged reads for callers that cannot load the whole table, such as the Prusa Connect module. `limit` is capped at 200.
+      description: Requires `filament_types:view`. Offset-paged reads for callers that cannot load the whole table, such as the Prusa Connect Local plugin. `limit` is capped at 200.
       parameters:
         - name: offset
           in: query
@@ -2324,7 +2328,7 @@ paths:
       security:
         - bearerAuth: []
       summary: List printers
-      description: Requires `printers:view`. Each printer includes its spool holders and feature list, and the Prusa Connect proxy status (`prusaProxy`). The Prusa Connect token is never returned.
+      description: Requires `printers:view`. Each printer includes its spool holders and feature list.<!-- internal --> It also includes the Prusa Connect proxy status (`prusaProxy`). The Prusa Connect token is never returned.<!-- /internal -->
       responses:
         '200':
           description: All printers.
@@ -2339,7 +2343,7 @@ paths:
                   name: Workshop MK4
                   type: prusa_mk4
                   status: OPERATIONAL
-                  connectMode: connect_server
+                  connectMode: local
                   activeTool: null
                   spoolHolders: []
                   prusaProxy:
@@ -2381,8 +2385,8 @@ paths:
       operationId: syncPrusaConnectPrinters
       security:
         - bearerAuth: []
-      summary: Sync printers reported by the Prusa Connect module
-      description: Requires `printers:edit`. The Prusa Connect SpoolSync module posts the printers it follows, with their status, job and the spool in each slot. At most 200 printers per call.
+      summary: Sync printers reported by the Prusa Connect Local plugin
+      description: Requires `printers:edit`. The Prusa Connect Local plugin posts the printers it follows, with their status, job and the spool in each slot. At most 200 printers per call.
       requestBody:
         required: true
         content:
@@ -2396,7 +2400,7 @@ paths:
                   maxItems: 200
                   items:
                     type: object
-                    description: One printer as reported by the Prusa Connect module. Validated by the connect sync service.
+                    description: One printer as reported by the Prusa Connect Local plugin. Validated by the connect sync service.
       responses:
         '200':
           description: Printers after the sync.
@@ -2423,7 +2427,7 @@ paths:
       operationId: getPrusaConnectSyncState
       security:
         - bearerAuth: []
-      summary: Get the Prusa Connect sync snapshot
+      summary: Get the Prusa Connect Local sync snapshot
       description: Requires `printers:view`. The same snapshot the module's WebSocket pushes. Use it on reconnect, or from a client that cannot hold a socket.
       responses:
         '200':
@@ -2581,7 +2585,7 @@ paths:
       security:
         - bearerAuth: []
       summary: Refresh a printer's status
-      description: Requires `printers:view`. Refreshes the printer's status by polling it. Push-mode printers (connect-server and Prusa Connect) return the current record without polling.
+      description: Requires `printers:view`. Refreshes the printer's status by polling it. Push-mode printers (<!-- internal -->connect-server and <!-- /internal -->Prusa Connect Local) return the current record without polling.
       responses:
         '200':
           description: Updated printer.
@@ -2960,7 +2964,7 @@ paths:
       security:
         - bearerAuth: []
       summary: Push the spool catalogue to a printer
-      description: Requires `printers:edit`. For connect-server printers this does nothing yet, because the firmware catalogue browser is not implemented.
+      description: Requires `printers:edit`. <!-- internal -->For connect-server printers this does nothing yet, because the firmware catalogue browser is not implemented.<!-- /internal -->
       responses:
         '204':
           $ref: '#/components/responses/NoContent'
@@ -5771,7 +5775,7 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
-      description: A user JWT from `POST /users/login` (or the OIDC, passkey or slicer sign-in), or an API token that starts with `ss_`.
+      description: A user JWT from `POST /users/login` (or the OIDC or passkey sign-in<!-- internal -->, or the slicer sign-in<!-- /internal -->), or an API token that starts with `ss_`.
     queryToken:
       type: apiKey
       in: query
@@ -6245,7 +6249,7 @@ components:
     Printer:
       type: object
       required: [printerId, name, type, status]
-      description: A printer, with its spool holders and feature list. The Prusa Connect account token and the printer token hash are never returned.
+      description: A printer, with its spool holders and feature list.<!-- internal --> The Prusa Connect account token is never returned.<!-- /internal -->
       properties:
         printerId:
           type: string
@@ -6254,7 +6258,7 @@ components:
           type: string
         type:
           type: string
-          description: Printer type, such as prusa_mk4 or prusalink_connect_server.
+          description: Printer type, such as `prusa_mk4`.<!-- internal --> Connect-server printers use `prusalink_connect_server`.<!-- /internal -->
         connectionDetails:
           type: object
           description: Connection settings for the printer. Shape depends on the printer type.
@@ -6278,7 +6282,7 @@ components:
           type: [string, 'null']
         connectMode:
           type: [string, 'null']
-          description: '`local`, `connect_server` (SpoolSync firmware) or `prusa_connect`.'
+          description: '`local` or `prusa_connect` (Prusa Connect Local)<!-- internal -->, or `connect_server` (SpoolSync firmware)<!-- /internal -->.'
         createdAt:
           type: string
           format: date-time
@@ -6296,7 +6300,7 @@ components:
             type: string
         prusaProxy:
           type: object
-          description: Prusa Connect proxy status. `enabled` is true in single-connection mode.
+          description: <!-- internal -->Prusa Connect proxy status. `enabled` is true in single-connection mode.<!-- /internal -->Proxy status. Internal.
           properties:
             enabled:
               type: boolean
