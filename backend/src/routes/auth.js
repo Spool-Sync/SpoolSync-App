@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import fetch from 'node-fetch';
 import * as oidcConfigService from '../services/oidcConfigService.js';
 import * as userService from '../services/userService.js';
+import * as appSettingsService from '../services/appSettingsService.js';
 import { authenticate, requirePermission } from '../middleware/auth.js';
 
 const router = Router();
@@ -23,6 +24,21 @@ router.get('/oidc-status', async (_req, res, next) => {
     next(err);
   }
 });
+
+// ── Public: is self-service registration open? ─────────────────────────────
+// Lets the sign-in page decide whether to offer "Create account". Exposes only
+// the flag; changing it is PUT /settings/registration (settings:edit).
+export function registrationStatusHandler(settings = appSettingsService) {
+  return async (_req, res, next) => {
+    try {
+      res.json({ enabled: await settings.isRegistrationEnabled() });
+    } catch (err) {
+      next(err);
+    }
+  };
+}
+
+router.get('/registration', registrationStatusHandler());
 
 // ── Public: Initiate OIDC flow ─────────────────────────────────────────────
 router.get('/oidc', async (req, res, next) => {
