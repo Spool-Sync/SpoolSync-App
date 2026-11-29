@@ -53,8 +53,12 @@ services:
     volumes:
       - integrations_data:/app/integrations/printers
       - files_data:/app/files
-    ports:
-      - "3000:3000"
+    # No published ports: the backend is reachable only on the Compose
+    # network. The frontend container below is the single entry point and
+    # proxies /api, /socket.io, /p, /f and /health to it. For local debugging
+    # you can expose it on this host only (never on 0.0.0.0) by uncommenting:
+    # ports:
+    #   - "127.0.0.1:3000:3000"
 
   frontend:
     image: ghcr.io/spool-sync/spoolsync-frontend:latest
@@ -65,7 +69,9 @@ services:
     depends_on:
       - backend
     ports:
-      - "80:80"
+      # The only published port. Web UI, API, WebSockets and printer traffic
+      # all go through here. Change the host side with SPOOLSYNC_HTTP_PORT.
+      - "${SPOOLSYNC_HTTP_PORT:-80}:80"
 
 volumes:
   postgres_data:
