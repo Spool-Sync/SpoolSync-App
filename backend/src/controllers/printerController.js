@@ -26,18 +26,9 @@ import { getIO } from '../websocket/index.js';
 import logger from '../middleware/logger.js';
 import { PrismaClient } from '@prisma/client';
 import { cacheGet, cacheSet, cacheDel } from '../utils/cache.js';
-import { getProxyStatus } from '../services/prusaUpstreamService.js';
+import { toPublicPrinter, toPublicHolder } from '../utils/printerSerializer.js';
 
 const prisma = new PrismaClient();
-
-// Attach Prusa Connect proxy health for the UI, and NEVER leak the raw
-// prusaConnectToken to clients. `prusaProxy.enabled` = printer is in
-// single-connection/proxy mode; `.state` = down|connecting|connected|error.
-function withProxyStatus(printer) {
-  if (!printer) return printer;
-  const { prusaConnectToken, ...rest } = printer;
-  return { ...rest, prusaProxy: { enabled: !!prusaConnectToken, ...getProxyStatus(printer.printerId) } };
-}
 
 export async function cameraStream(req, res, next) {
   try {
@@ -66,7 +57,7 @@ export async function cameraPoster(req, res, next) {
 export async function create(req, res, next) {
   try {
     const printer = await printerService.create(req.body);
-    res.status(201).json(printer);
+    res.status(201).json(toPublicPrinter(printer));
   } catch (err) {
     next(err);
   }
@@ -75,7 +66,7 @@ export async function create(req, res, next) {
 export async function list(req, res, next) {
   try {
     const printers = await printerService.list(req.query);
-    res.json(printers.map(withProxyStatus));
+    res.json(printers.map(toPublicPrinter));
   } catch (err) {
     next(err);
   }
@@ -84,7 +75,7 @@ export async function list(req, res, next) {
 export async function getOne(req, res, next) {
   try {
     const printer = await printerService.getById(req.params.printerId);
-    res.json(withProxyStatus(printer));
+    res.json(toPublicPrinter(printer));
   } catch (err) {
     next(err);
   }
@@ -93,7 +84,7 @@ export async function getOne(req, res, next) {
 export async function update(req, res, next) {
   try {
     const printer = await printerService.update(req.params.printerId, req.body);
-    res.json(printer);
+    res.json(toPublicPrinter(printer));
   } catch (err) {
     next(err);
   }
@@ -111,7 +102,7 @@ export async function remove(req, res, next) {
 export async function syncStatus(req, res, next) {
   try {
     const printer = await printerService.syncStatus(req.params.printerId);
-    res.json(printer);
+    res.json(toPublicPrinter(printer));
   } catch (err) {
     next(err);
   }
@@ -122,7 +113,7 @@ export async function setSpoolHolderCount(req, res, next) {
     const count = parseInt(req.body.count);
     if (isNaN(count) || count < 0) return res.status(400).json({ message: 'count must be a non-negative integer' });
     const printer = await printerService.setSpoolHolderCount(req.params.printerId, count);
-    res.json(printer);
+    res.json(toPublicPrinter(printer));
   } catch (err) {
     next(err);
   }
@@ -131,7 +122,7 @@ export async function setSpoolHolderCount(req, res, next) {
 export async function configureHolder(req, res, next) {
   try {
     const holder = await printerService.configureHolder(req.params.spoolHolderId, req.body);
-    res.json(holder);
+    res.json(toPublicHolder(holder));
   } catch (err) {
     next(err);
   }
@@ -140,7 +131,7 @@ export async function configureHolder(req, res, next) {
 export async function assignSpool(req, res, next) {
   try {
     const printer = await printerService.assignSpoolToHolder(req.params.spoolHolderId, req.body.spoolId, !!req.body.force);
-    res.json(printer);
+    res.json(toPublicPrinter(printer));
   } catch (err) {
     next(err);
   }
@@ -149,7 +140,7 @@ export async function assignSpool(req, res, next) {
 export async function removeSpool(req, res, next) {
   try {
     const printer = await printerService.removeSpoolFromHolder(req.params.spoolHolderId, !!req.query.force);
-    res.json(printer);
+    res.json(toPublicPrinter(printer));
   } catch (err) {
     next(err);
   }
@@ -169,7 +160,7 @@ export async function reloadFilaments(req, res, next) {
     const { assignments } = req.body;
     if (!Array.isArray(assignments)) return res.status(400).json({ message: 'assignments must be an array' });
     const printer = await printerService.reloadFilaments(req.params.printerId, assignments);
-    res.json(printer);
+    res.json(toPublicPrinter(printer));
   } catch (err) {
     next(err);
   }
@@ -178,7 +169,7 @@ export async function reloadFilaments(req, res, next) {
 export async function stageSpool(req, res, next) {
   try {
     const printer = await printerService.stageSpoolToHolder(req.params.spoolHolderId, req.body.spoolId);
-    res.json(printer);
+    res.json(toPublicPrinter(printer));
   } catch (err) {
     next(err);
   }
@@ -187,7 +178,7 @@ export async function stageSpool(req, res, next) {
 export async function clearStagedSpool(req, res, next) {
   try {
     const printer = await printerService.clearStagedSpool(req.params.spoolHolderId);
-    res.json(printer);
+    res.json(toPublicPrinter(printer));
   } catch (err) {
     next(err);
   }
@@ -196,7 +187,7 @@ export async function clearStagedSpool(req, res, next) {
 export async function beginReload(req, res, next) {
   try {
     const printer = await printerService.beginReload(req.params.printerId);
-    res.json(printer);
+    res.json(toPublicPrinter(printer));
   } catch (err) {
     next(err);
   }
@@ -214,7 +205,7 @@ export async function pushCatalog(req, res, next) {
 export async function associateSpoolHolder(req, res, next) {
   try {
     const printer = await printerService.associateSpoolHolder(req.params.printerId, req.body.spoolHolderId);
-    res.json(printer);
+    res.json(toPublicPrinter(printer));
   } catch (err) {
     next(err);
   }
@@ -223,7 +214,7 @@ export async function associateSpoolHolder(req, res, next) {
 export async function dissociateSpoolHolder(req, res, next) {
   try {
     const printer = await printerService.dissociateSpoolHolder(req.params.printerId, req.body.spoolHolderId);
-    res.json(printer);
+    res.json(toPublicPrinter(printer));
   } catch (err) {
     next(err);
   }
@@ -529,7 +520,7 @@ export async function updateTimelapseConfig(req, res, next) {
     recordingService.reconcile(printerId)
       .catch((e) => logger.warn(`[recording] reconcile failed for ${printerId}: ${e.message}`));
 
-    res.json(updated);
+    res.json(toPublicPrinter(updated));
   } catch (err) { next(err); }
 }
 

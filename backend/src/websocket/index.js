@@ -5,10 +5,13 @@ import { reconcileAllConnectServerHolders } from '../services/connectServerServi
 import { saveLog } from '../services/logService.js';
 import { subscribeToFrames } from '../services/cameraService.js';
 import { PrismaClient } from '@prisma/client';
+import { toPublicPrinter } from '../utils/printerSerializer.js';
 
 const prisma = new PrismaClient();
 
 let io = null;
+
+const PRINTER_RECORD_EVENTS = new Set(['printer:created', 'printer:updated']);
 
 export function initWebsocket(httpServer) {
   io = new Server(httpServer, {
@@ -18,6 +21,12 @@ export function initWebsocket(httpServer) {
     // transport (raw ws on /p/ws, see connectWs.js) shares this HTTP server.
     destroyUpgrade: false,
   });
+
+  // Printer records broadcast to every client must never carry secrets
+  // (printerTokenHash, prusaConnectToken, …): serialize them on the way out.
+  const rawEmit = io.emit.bind(io);
+  io.emit = (event, ...args) =>
+    rawEmit(event, ...(PRINTER_RECORD_EVENTS.has(event) ? args.map(toPublicPrinter) : args));
 
   io.on('connection', (socket) => {
     logger.info(`WebSocket client connected: ${socket.id}`);
