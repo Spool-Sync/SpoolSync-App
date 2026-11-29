@@ -85,6 +85,10 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Image version (v1.2.3 → 1.2.3)
+        id: ver
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
@@ -93,11 +97,11 @@ jobs:
             ## Docker Images
 
             ```
-            docker pull ghcr.io/spool-sync/spoolsync-backend:${{ github.ref_name }}
-            docker pull ghcr.io/spool-sync/spoolsync-frontend:${{ github.ref_name }}
+            docker pull ghcr.io/spool-sync/spoolsync-backend:${{ steps.ver.outputs.version }}
+            docker pull ghcr.io/spool-sync/spoolsync-frontend:${{ steps.ver.outputs.version }}
             ```
 
-            Or update your `docker-compose.yml` image tags to `${{ github.ref_name }}` and run:
+            Or update your `docker-compose.yml` image tags to `${{ steps.ver.outputs.version }}` and run:
 
             ```sh
             docker compose pull && docker compose up -d
