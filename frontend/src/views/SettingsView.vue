@@ -80,6 +80,16 @@
           </v-card-title>
           <v-card-text>
             <v-text-field
+              v-if="authStore.user?.hasPassword !== false"
+              v-model="currentPassword"
+              label="Current Password"
+              :type="showPw ? 'text' : 'password'"
+              variant="outlined"
+              density="compact"
+              autocomplete="current-password"
+              class="mb-2"
+            />
+            <v-text-field
               v-model="newPassword"
               label="New Password"
               :type="showPw ? 'text' : 'password'"
@@ -103,7 +113,7 @@
             <v-spacer />
             <v-btn
               color="primary"
-              :disabled="!newPassword || newPassword !== confirmPassword"
+              :disabled="!newPassword || newPassword !== confirmPassword || (authStore.user?.hasPassword !== false && !currentPassword)"
               :loading="changingPw"
               @click="changePassword"
             >
@@ -575,6 +585,7 @@ function copyCreatedToken() {
 }
 
 const integrations = ref([]);
+const currentPassword = ref('');
 const newPassword = ref('');
 const confirmPassword = ref('');
 const showPw = ref(false);
@@ -636,10 +647,16 @@ async function changePassword() {
   if (newPassword.value !== confirmPassword.value) return;
   changingPw.value = true;
   try {
-    await apiClient.put('/users/me', { password: newPassword.value });
+    const body = { password: newPassword.value };
+    if (currentPassword.value) body.currentPassword = currentPassword.value;
+    await apiClient.put('/users/me', body);
+    currentPassword.value = '';
     newPassword.value = '';
     confirmPassword.value = '';
+    await authStore.fetchMe();
     uiStore.notify({ message: 'Password updated', type: 'success' });
+  } catch (err) {
+    uiStore.notify({ message: err.response?.data?.message || 'Password update failed', type: 'error' });
   } finally {
     changingPw.value = false;
   }
