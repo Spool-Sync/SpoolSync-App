@@ -1,4 +1,5 @@
 import path from 'path';
+import { printerInputFrom } from '../utils/printerInput.js';
 import * as printerService from '../services/printerService.js';
 import * as printerLedService from '../services/printerLedService.js';
 import * as printerFileService from '../services/printerFileService.js';
@@ -56,7 +57,7 @@ export async function cameraPoster(req, res, next) {
 
 export async function create(req, res, next) {
   try {
-    const printer = await printerService.create(req.body);
+    const printer = await printerService.create(printerInputFrom(req.body));
     res.status(201).json(toPublicPrinter(printer));
   } catch (err) {
     next(err);
@@ -83,7 +84,7 @@ export async function getOne(req, res, next) {
 
 export async function update(req, res, next) {
   try {
-    const printer = await printerService.update(req.params.printerId, req.body);
+    const printer = await printerService.update(req.params.printerId, printerInputFrom(req.body));
     res.json(toPublicPrinter(printer));
   } catch (err) {
     next(err);

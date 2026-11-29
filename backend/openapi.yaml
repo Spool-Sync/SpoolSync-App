@@ -6393,7 +6393,8 @@ components:
 
     PrinterInput:
       type: object
-      description: Printer fields. Passed through to the printer record. Use the printer type's expected connection details.
+      additionalProperties: false
+      description: The printer fields a client can set. Any other field, such as status or tokens, is refused with 400. Use the printer type's expected connection details.
       properties:
         name:
           type: string
