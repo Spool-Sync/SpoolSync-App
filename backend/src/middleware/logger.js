@@ -11,10 +11,18 @@ async function getSaveLog() {
   return _saveLog;
 }
 
+/**
+ * Meta key that keeps a line out of the DB log (it is still printed). For
+ * lines whose content a client supplied — those are stored separately, tagged
+ * with the sender, and must not appear as `platform: 'server'` entries.
+ * A symbol, so the console format does not print it.
+ */
+export const SKIP_DB = Symbol('skipDb');
+
 class DbTransport extends Transport {
   log(info, callback) {
     // Skip debug-level noise in the DB.
-    if (info.level === 'debug') {
+    if (info.level === 'debug' || info[SKIP_DB]) {
       callback();
       return;
     }

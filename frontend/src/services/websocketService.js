@@ -11,11 +11,34 @@ import { useUiStore } from '@/store/ui';
 let socket = null;
 const _logBuffer = [];   // holds { level, args } entries emitted before WS connects
 
+// The server refuses sockets without a credential (GHSA-q98x-fr9q-8j9h). The
+// JWT is read on every (re)connect attempt, so a reconnect after a new login
+// uses the fresh token.
+const currentToken = () => {
+  try { return localStorage.getItem('token'); } catch { return null; }
+};
+
+let connectedToken = null;
+
 export const websocketService = {
   connect() {
-    if (socket?.connected) return;
+    const token = currentToken();
+    if (!token) return;
+    // Already connected (or connecting) with this token: nothing to do.
+    if (socket && connectedToken === token && (socket.connected || socket.active)) return;
+    // A different token (new login) or a refused socket: start over.
+    this.disconnect();
 
-    socket = io('/', { autoConnect: true });
+    connectedToken = token;
+    socket = io('/', {
+      autoConnect: true,
+      auth: (cb) => cb({ token: currentToken() }),
+    });
+
+    socket.on('connect_error', (err) => {
+      // A middleware refusal is final for this socket; the next login calls connect() again.
+      if (err?.message === 'Unauthorized') console.warn('[WS] Not authorised — sign in again');
+    });
 
     socket.on('connect', () => {
       console.log('[WS] Connected:', socket.id);
@@ -204,8 +227,10 @@ export const websocketService = {
   },
 
   disconnect() {
+    socket?.removeAllListeners();
     socket?.disconnect();
     socket = null;
+    connectedToken = null;
   },
 
   emit(event, data) {

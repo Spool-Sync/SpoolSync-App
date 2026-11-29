@@ -32,6 +32,14 @@ export const useEsp32DeviceStore = defineStore('esp32Devices', () => {
     return res.data;
   }
 
+  /** Issue a new report token for the device; returns the raw token (shown once). */
+  async function regenerateToken(deviceId) {
+    const res = await apiClient.post(`/esp32-devices/${deviceId}/token`);
+    const idx = devices.value.findIndex((d) => d.deviceId === deviceId);
+    if (idx !== -1) devices.value[idx] = { ...devices.value[idx], hasDeviceToken: true };
+    return res.data.deviceToken;
+  }
+
   async function deleteDevice(deviceId) {
     await apiClient.delete(`/esp32-devices/${deviceId}`);
     handleDeviceDeleted({ deviceId });
@@ -54,5 +62,5 @@ export const useEsp32DeviceStore = defineStore('esp32Devices', () => {
     devices.value = devices.value.filter((d) => d.deviceId !== deviceId);
   }
 
-  return { devices, loading, error, fetchDevices, fetchDevice, updateDevice, deleteDevice, handleDeviceCreated, handleDeviceUpdated, handleDeviceDeleted };
+  return { devices, loading, error, fetchDevices, fetchDevice, updateDevice, regenerateToken, deleteDevice, handleDeviceCreated, handleDeviceUpdated, handleDeviceDeleted };
 });

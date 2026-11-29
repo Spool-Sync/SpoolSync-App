@@ -152,6 +152,8 @@ async function startProvisioning() {
       uniqueDeviceId,
     });
     const registeredDeviceId = regRes.data.deviceId;
+    // One-time report credential; the device sends it with every report.
+    const deviceToken = regRes.data.deviceToken;
 
     port = await navigator.serial.requestPort();
     await port.open({ baudRate: 115200 });
@@ -171,6 +173,7 @@ async function startProvisioning() {
       ssid: form.ssid,
       password: form.password,
       deviceId: uniqueDeviceId,
+      deviceToken,
       host: form.host,
     }) + '\n';
     await writer.write(new TextEncoder().encode(payload));
@@ -197,7 +200,7 @@ async function startProvisioning() {
     const trimmed = response.trim();
     if (!success) {
       // Clean up the pre-registered device if the ESP32 didn't accept config
-      await apiClient.delete(`/esp32-devices/${uniqueDeviceId}`).catch(() => {});
+      await apiClient.delete(`/esp32-devices/${registeredDeviceId}`).catch(() => {});
       throw new Error(`Device responded: ${trimmed || 'no response'}`);
     }
 

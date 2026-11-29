@@ -258,6 +258,7 @@ model Esp32Device {
   deviceId         String    @id @default(uuid())
   name             String
   uniqueDeviceId   String    @unique
+  deviceTokenHash  String?   @unique // SHA-256 of the dev_… report credential
   ipAddress        String?
   lastSeen         DateTime?
   detectedChannels Json?     // [{ i2cAddress, deviceType, subChannel, suggestedChannel, capability }]

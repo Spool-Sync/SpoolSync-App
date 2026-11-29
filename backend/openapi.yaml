@@ -4686,8 +4686,9 @@ paths:
       tags: ['ESP32 devices']
       operationId: reportEsp32Device
       summary: Report from an ESP32 device
-      description: "Public. ESP32 devices cannot send tokens, so they report here without auth. The server records the device's address and what it found on its buses: I2C scan, channels, NFC reads, and HX711 and MFRC522 channels. Keep this endpoint behind your network controls."
-      security: []
+      description: "Authorised by the device's own `dev_…` token, issued when the device is registered (`POST /esp32-devices`) or regenerated (`POST /esp32-devices/{deviceId}/token`). Send it as the `X-Device-Token` header, as `Authorization: Bearer dev_…`, or as `deviceToken` in the body. A report only updates its own, already-registered device; it never creates one. The server records the device's address and what it found on its buses: I2C scan, channels, NFC reads, and HX711 and MFRC522 channels."
+      security:
+        - deviceToken: []
       requestBody:
         required: true
         content:
@@ -4703,6 +4704,8 @@ paths:
                 $ref: '#/components/schemas/Esp32Device'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          description: Missing or invalid device token, or the token belongs to another device.
 
   /esp32-devices:
     get:
@@ -4731,7 +4734,7 @@ paths:
       security:
         - bearerAuth: []
       summary: Register an ESP32 device
-      description: Requires `esp32_devices:create`.
+      description: Requires `esp32_devices:create`. The response carries the device's report token in `deviceToken`. It is shown only this once; provision it to the device.
       requestBody:
         required: true
         content:
@@ -4740,11 +4743,18 @@ paths:
               $ref: '#/components/schemas/Esp32DeviceInput'
       responses:
         '201':
-          description: Created device.
+          description: Created device, with its one-time `deviceToken`.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Esp32Device'
+                allOf:
+                  - $ref: '#/components/schemas/Esp32Device'
+                  - type: object
+                    required: [deviceToken]
+                    properties:
+                      deviceToken:
+                        type: string
+                        description: The `dev_…` report token. Not retrievable later.
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -4815,6 +4825,37 @@ paths:
       responses:
         '204':
           $ref: '#/components/responses/NoContent'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /esp32-devices/{deviceId}/token:
+    parameters:
+      - $ref: '#/components/parameters/DeviceId'
+    post:
+      tags: ['ESP32 devices']
+      operationId: regenerateEsp32DeviceToken
+      security:
+        - bearerAuth: []
+      summary: Regenerate an ESP32 device's report token
+      description: Requires `esp32_devices:edit`. Issues a new `dev_…` token and revokes the old one. The token is shown only in this response.
+      responses:
+        '200':
+          description: The new token.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deviceId, deviceToken]
+                properties:
+                  deviceId:
+                    type: string
+                    format: uuid
+                  deviceToken:
+                    type: string
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -5791,6 +5832,11 @@ components:
       in: header
       name: Token
       description: The printer's device token, issued by `GET /p/register`.
+    deviceToken:
+      type: apiKey
+      in: header
+      name: X-Device-Token
+      description: An ESP32 device's `dev_…` report token, issued by `POST /esp32-devices` or `POST /esp32-devices/{deviceId}/token`.
 
   parameters:
     PrinterId:
@@ -6607,6 +6653,9 @@ components:
           type: string
         uniqueDeviceId:
           type: string
+        hasDeviceToken:
+          type: boolean
+          description: Whether a report token has been issued. The token itself is never returned after it is issued.
         ipAddress:
           type: [string, 'null']
         lastSeen:
@@ -6639,6 +6688,9 @@ components:
       type: object
       required: [uniqueDeviceId]
       properties:
+        deviceToken:
+          type: string
+          description: The device's `dev_…` token, when it is not sent as the `X-Device-Token` header.
         uniqueDeviceId:
           type: string
         ipAddress:

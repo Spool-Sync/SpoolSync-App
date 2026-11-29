@@ -1,5 +1,7 @@
 import { PrismaClient } from '@prisma/client';
+import { randomBytes } from 'crypto';
 import { getIO } from '../websocket/index.js';
+import { hashToken } from './apiTokenService.js';
 import * as spoolHolderService from './spoolHolderService.js';
 import logger from '../middleware/logger.js';
 
@@ -71,30 +73,88 @@ function expandI2cScan(i2cScan) {
   return channels;
 }
 
+// ── Device credential ─────────────────────────────────────────────────────────
+// Each device holds a `dev_` + 40 hex token. Only its SHA-256 is stored, in
+// deviceTokenHash; the raw token is returned once, when it is (re)generated.
+
+export const DEVICE_TOKEN_PREFIX = 'dev_';
+
+function generateRawDeviceToken() {
+  return DEVICE_TOKEN_PREFIX + randomBytes(20).toString('hex');
+}
+
+/** A device as the API and the WebSocket show it: never the token hash. */
+export function sanitize(device) {
+  if (!device) return device;
+  // eslint-disable-next-line no-unused-vars
+  const { deviceTokenHash, ...rest } = device;
+  return { ...rest, hasDeviceToken: !!deviceTokenHash };
+}
+
+/**
+ * The device a raw `dev_…` token belongs to, or null. A device whose token
+ * was never generated cannot be matched.
+ */
+export async function validateDeviceToken(rawToken) {
+  if (typeof rawToken !== 'string' || !rawToken.startsWith(DEVICE_TOKEN_PREFIX)) return null;
+  const device = await prisma.esp32Device.findUnique({ where: { deviceTokenHash: hashToken(rawToken) } });
+  return device ?? null;
+}
+
+/** Issue a new token for the device, replacing any old one. Returns the raw token. */
+export async function regenerateToken(deviceId) {
+  const raw = generateRawDeviceToken();
+  await prisma.esp32Device.update({ where: { deviceId }, data: { deviceTokenHash: hashToken(raw) } });
+  logger.info(`[esp32] device token (re)generated for device=${deviceId}`);
+  return raw;
+}
+
+// Fields a client may set; the token hash only changes through regenerateToken.
+function writable({ name, uniqueDeviceId, ipAddress } = {}) {
+  return {
+    ...(name !== undefined && { name }),
+    ...(uniqueDeviceId !== undefined && { uniqueDeviceId }),
+    ...(ipAddress !== undefined && { ipAddress }),
+  };
+}
+
+/** Register a device. Returns the device plus its one-time `deviceToken`. */
 export async function create(data) {
-  const device = await prisma.esp32Device.create({ data });
-  getIO()?.emit('esp32Device:created', device);
-  return device;
+  const raw = generateRawDeviceToken();
+  const device = await prisma.esp32Device.create({
+    data: { ...writable(data), deviceTokenHash: hashToken(raw) },
+  });
+  getIO()?.emit('esp32Device:created', sanitize(device));
+  return { ...sanitize(device), deviceToken: raw };
 }
 
 export async function list() {
-  return prisma.esp32Device.findMany({
+  const devices = await prisma.esp32Device.findMany({
     include: { spoolHolders: { select: { spoolHolderId: true, name: true, channel: true } } },
     orderBy: { name: 'asc' },
   });
+  return devices.map(sanitize);
 }
 
 export async function getById(deviceId) {
-  return prisma.esp32Device.findUniqueOrThrow({
+  const device = await prisma.esp32Device.findUniqueOrThrow({
     where: { deviceId },
     include: { spoolHolders: { select: { spoolHolderId: true, name: true, channel: true } } },
   });
+  return sanitize(device);
+}
+
+/** The device with this firmware ID, or null. */
+export async function findByUniqueDeviceId(uniqueDeviceId) {
+  if (typeof uniqueDeviceId !== 'string' || !uniqueDeviceId) return null;
+  return prisma.esp32Device.findUnique({ where: { uniqueDeviceId } });
 }
 
 export async function update(deviceId, data) {
-  const device = await prisma.esp32Device.update({ where: { deviceId }, data });
-  getIO()?.emit('esp32Device:updated', device);
-  return device;
+  const device = await prisma.esp32Device.update({ where: { deviceId }, data: writable(data) });
+  const out = sanitize(device);
+  getIO()?.emit('esp32Device:updated', out);
+  return out;
 }
 
 export async function remove(deviceId) {
@@ -102,28 +162,57 @@ export async function remove(deviceId) {
   getIO()?.emit('esp32Device:deleted', { deviceId });
 }
 
-export async function report(uniqueDeviceId, { ipAddress, channels = [], nfcReadings = [], i2cScan, hx711Channels, mfrc522Channels }) {
+/**
+ * Whether reports without a device token are still accepted from devices that
+ * have never had one generated. Off by default; a stop-gap for firmware that
+ * predates device tokens (ESP32_ALLOW_LEGACY_REPORTS=true).
+ */
+export function legacyReportsAllowed() {
+  return process.env.ESP32_ALLOW_LEGACY_REPORTS === 'true';
+}
+
+/**
+ * The device a report may write to, or null when it must be refused.
+ *   - a device token: its own device; a mismatching uniqueDeviceId is refused
+ *   - no token: only with ESP32_ALLOW_LEGACY_REPORTS=true, and only for an
+ *     already-registered device that has no token yet
+ * Unknown devices are never created by a report.
+ */
+export async function authorizeReport({ deviceToken, uniqueDeviceId }) {
+  if (deviceToken) {
+    const device = await validateDeviceToken(deviceToken);
+    if (!device) return null;
+    if (uniqueDeviceId && uniqueDeviceId !== device.uniqueDeviceId) return null;
+    return device;
+  }
+  if (!legacyReportsAllowed()) return null;
+  const device = await findByUniqueDeviceId(uniqueDeviceId);
+  if (!device || device.deviceTokenHash) return null;
+  logger.warn(`[esp32:report] accepting a token-less legacy report for device=${uniqueDeviceId}; reflash it with a device token`);
+  return sanitize(device);
+}
+
+/**
+ * Apply a report to an already-authorised device record (see authorizeReport).
+ */
+export async function report(authorizedDevice, { ipAddress, channels = [], nfcReadings = [], i2cScan, hx711Channels, mfrc522Channels } = {}) {
+  const uniqueDeviceId = authorizedDevice.uniqueDeviceId;
+  if (!Array.isArray(channels)) channels = [];
+  if (!Array.isArray(nfcReadings)) nfcReadings = [];
   let detectedChannels;
   if (i2cScan !== undefined || hx711Channels !== undefined || mfrc522Channels !== undefined) {
     detectedChannels = [
-      ...expandI2cScan(i2cScan ?? []),
-      ...expandHx711Channels(hx711Channels ?? []),
-      ...expandMfrc522Channels(mfrc522Channels ?? []),
+      ...expandI2cScan(Array.isArray(i2cScan) ? i2cScan : []),
+      ...expandHx711Channels(Array.isArray(hx711Channels) ? hx711Channels : []),
+      ...expandMfrc522Channels(Array.isArray(mfrc522Channels) ? mfrc522Channels : []),
     ];
   }
 
-  const device = await prisma.esp32Device.upsert({
-    where: { uniqueDeviceId },
-    update: {
+  const device = await prisma.esp32Device.update({
+    where: { deviceId: authorizedDevice.deviceId },
+    data: {
       lastSeen: new Date(),
-      ...(ipAddress && { ipAddress }),
-      ...(detectedChannels !== undefined && { detectedChannels }),
-    },
-    create: {
-      uniqueDeviceId,
-      name: uniqueDeviceId, // placeholder until named via UI
-      lastSeen: new Date(),
-      ...(ipAddress && { ipAddress }),
+      ...(typeof ipAddress === 'string' && ipAddress && { ipAddress }),
       ...(detectedChannels !== undefined && { detectedChannels }),
     },
   });
@@ -180,5 +269,5 @@ export async function report(uniqueDeviceId, { ipAddress, channels = [], nfcRead
     }
   }
 
-  return device;
+  return sanitize(device);
 }

@@ -29,10 +29,61 @@ export function configurePassport(passport) {
 }
 
 /**
- * Authenticate via JWT bearer token OR a long-lived API token (ss_… prefix).
- * Sets req.user to either:
+ * Resolve a raw bearer credential (JWT or `ss_` API token) to a principal, or
+ * null when it is missing, invalid or expired. Shared by the REST middleware
+ * and the Socket.IO handshake so both accept exactly the same credentials.
+ *
  *   { type: 'user', userId, isSuperAdmin, customRoles, … }   — JWT login
  *   { type: 'api_token', tokenId, name, permissions, userId } — API token
+ *
+ * For a JWT the decoded payload is attached as a non-enumerable `jwt` field so
+ * callers (the socket layer) can honour its expiry.
+ */
+export async function resolveBearer(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+
+  if (raw.startsWith('ss_')) {
+    const record = await validateToken(raw);
+    return record ? { type: 'api_token', ...record } : null;
+  }
+
+  let payload;
+  try {
+    payload = jwt.verify(raw, process.env.JWT_SECRET);
+  } catch {
+    return null;
+  }
+  const user = await prisma.user.findUnique({
+    where: { userId: payload.sub },
+    include: { customRoles: true },
+  });
+  if (!user) return null;
+  const principal = { type: 'user', ...user };
+  Object.defineProperty(principal, 'jwt', { value: payload, enumerable: false });
+  return principal;
+}
+
+/**
+ * True when the principal holds every one of the given permissions. Works for
+ * user sessions (via customRoles) and API tokens (via permissions[]).
+ */
+export function hasPermissions(principal, ...perms) {
+  if (!principal) return false;
+  if (principal.type === 'user') {
+    if (principal.isSuperAdmin) return true;
+    const userPerms = new Set((principal.customRoles ?? []).flatMap((r) => r.permissions));
+    return perms.every((p) => userPerms.has(p));
+  }
+  if (principal.type === 'api_token') {
+    const tokenPerms = new Set(principal.permissions ?? []);
+    return perms.every((p) => tokenPerms.has(p));
+  }
+  return false;
+}
+
+/**
+ * Authenticate via JWT bearer token OR a long-lived API token (ss_… prefix).
+ * Sets req.user to the principal from resolveBearer().
  */
 export async function authenticate(req, res, next) {
   const authHeader = req.headers['authorization'] ?? '';
@@ -40,23 +91,13 @@ export async function authenticate(req, res, next) {
 
   if (!raw) return res.status(401).json({ message: 'Unauthorized' });
 
-  // --- API token (ss_ prefix) ---
-  if (raw.startsWith('ss_')) {
-    const record = await validateToken(raw);
-    if (!record) return res.status(401).json({ message: 'Invalid or expired API token' });
-    req.user = { type: 'api_token', ...record };
-    return next();
-  }
-
-  // --- JWT ---
   try {
-    const payload = jwt.verify(raw, process.env.JWT_SECRET);
-    const user = await prisma.user.findUnique({
-      where: { userId: payload.sub },
-      include: { customRoles: true },
-    });
-    if (!user) return res.status(401).json({ message: 'Unauthorized' });
-    req.user = { type: 'user', ...user };
+    const principal = await resolveBearer(raw);
+    if (!principal) {
+      const message = raw.startsWith('ss_') ? 'Invalid or expired API token' : 'Unauthorized';
+      return res.status(401).json({ message });
+    }
+    req.user = principal;
     return next();
   } catch {
     return res.status(401).json({ message: 'Unauthorized' });
@@ -102,16 +143,7 @@ export async function authenticatePrinterToken(req, res, next) {
 export function requirePermission(...perms) {
   return (req, res, next) => {
     if (!req.user) return res.status(401).json({ message: 'Unauthorized' });
-
-    if (req.user.type === 'user') {
-      if (req.user.isSuperAdmin) return next();
-      const userPerms = new Set(req.user.customRoles.flatMap((r) => r.permissions));
-      if (perms.every((p) => userPerms.has(p))) return next();
-    } else if (req.user.type === 'api_token') {
-      const tokenPerms = new Set(req.user.permissions);
-      if (perms.every((p) => tokenPerms.has(p))) return next();
-    }
-
+    if (hasPermissions(req.user, ...perms)) return next();
     return res.status(403).json({ message: 'Forbidden' });
   };
 }
