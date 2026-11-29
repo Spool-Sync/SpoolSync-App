@@ -26,12 +26,18 @@ export async function logout(req, res) {
 export async function getMe(req, res) {
   // eslint-disable-next-line no-unused-vars
   const { passwordHash, ...user } = req.user;
-  res.json(user);
+  // hasPassword tells the client whether a password change needs the current one.
+  res.json(req.user.type === 'user' ? { ...user, hasPassword: Boolean(passwordHash) } : user);
 }
 
 export async function updateMe(req, res, next) {
   try {
-    const user = await userService.updateUser(req.user.userId, req.body);
+    // Only a signed-in user changes their own profile; an API token acting for
+    // its owner must not change the owner's credentials.
+    if (req.user.type !== 'user') {
+      return res.status(403).json({ message: 'API tokens cannot change the account profile' });
+    }
+    const user = await userService.updateOwnProfile(req.user.userId, req.body);
     res.json(user);
   } catch (err) {
     next(err);
@@ -50,7 +56,7 @@ export async function getPermissions(req, res) {
 
 export async function createUser(req, res, next) {
   try {
-    const user = await userService.createUser(req.body);
+    const user = await userService.createUser(req.body, req.user);
     res.status(201).json(user);
   } catch (err) {
     next(err);
@@ -77,7 +83,7 @@ export async function getUser(req, res, next) {
 
 export async function updateUser(req, res, next) {
   try {
-    const user = await userService.updateUser(req.params.userId, req.body);
+    const user = await userService.updateUser(req.params.userId, req.body, req.user);
     res.json(user);
   } catch (err) {
     next(err);
@@ -86,7 +92,7 @@ export async function updateUser(req, res, next) {
 
 export async function deleteUser(req, res, next) {
   try {
-    await userService.deleteUser(req.params.userId);
+    await userService.deleteUser(req.params.userId, req.user);
     res.status(204).send();
   } catch (err) {
     next(err);

@@ -1,6 +1,13 @@
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import {
+  ADMIN_FIELDS,
+  SELF_FIELDS,
+  assertMayAssignRoles,
+  assertMayManageUser,
+  pickFields,
+} from '../utils/userAccess.js';
 
 const prisma = new PrismaClient();
 
@@ -12,6 +19,7 @@ function omitPassword(user) {
 const userInclude = { customRoles: true };
 
 export async function register({ username, email, password }) {
+  // Only these three fields: a new account never gets roles or isSuperAdmin.
   const passwordHash = await bcrypt.hash(password, 10);
   const user = await prisma.user.create({
     data: { username, email, passwordHash },
@@ -20,14 +28,31 @@ export async function register({ username, email, password }) {
   return omitPassword(user);
 }
 
-export async function createUser({ username, email, password, roleIds }) {
-  const passwordHash = await bcrypt.hash(password, 10);
-  const user = await prisma.user.create({
+/**
+ * Admin create (POST /users). `actor` is req.user: a non-super-admin can only
+ * attach roles whose permissions they hold.
+ */
+export async function createUser(body, actor, db = prisma) {
+  const data = pickFields(body, ADMIN_FIELDS);
+  for (const key of ['username', 'email', 'password']) {
+    if (data[key] === undefined) {
+      const err = new Error(`${key} is required`);
+      err.status = 400;
+      throw err;
+    }
+  }
+  const roleIds = data.roleIds ?? [];
+  if (roleIds.length) {
+    const roles = await db.customRole.findMany({ where: { id: { in: roleIds } } });
+    assertMayAssignRoles(actor, [], roleIds, roles);
+  }
+  const passwordHash = await bcrypt.hash(data.password, 10);
+  const user = await db.user.create({
     data: {
-      username,
-      email,
+      username: data.username,
+      email: data.email,
       passwordHash,
-      customRoles: roleIds?.length ? { connect: roleIds.map((id) => ({ id })) } : undefined,
+      customRoles: roleIds.length ? { connect: roleIds.map((id) => ({ id })) } : undefined,
     },
     include: userInclude,
   });
@@ -75,16 +100,68 @@ export async function listUsers() {
   return users.map(omitPassword);
 }
 
-export async function updateUser(userId, data) {
-  const { password, passwordHash, roleIds, ...rest } = data;
-  const updateData = { ...rest };
-  if (password) {
-    updateData.passwordHash = await bcrypt.hash(password, 10);
+/**
+ * Self-service profile update (PUT /users/me). Only username, email and the
+ * password can change; a new password needs the current one when the account
+ * has a password. Roles, isSuperAdmin and every other field are refused.
+ */
+export async function updateOwnProfile(userId, body, db = prisma) {
+  const data = pickFields(body, SELF_FIELDS);
+  const user = await db.user.findUniqueOrThrow({ where: { userId } });
+
+  const updateData = {};
+  if (data.username !== undefined) updateData.username = data.username;
+  if (data.email !== undefined) updateData.email = data.email;
+  if (data.password !== undefined) {
+    if (user.passwordHash) {
+      const ok =
+        typeof data.currentPassword === 'string' &&
+        (await bcrypt.compare(data.currentPassword, user.passwordHash));
+      if (!ok) {
+        // 400, not 401: a 401 would sign the web client out.
+        const err = new Error('Current password is incorrect');
+        err.status = 400;
+        throw err;
+      }
+    }
+    updateData.passwordHash = await bcrypt.hash(data.password, 10);
   }
-  if (roleIds !== undefined) {
-    updateData.customRoles = { set: roleIds.map((id) => ({ id })) };
+
+  const updated = await db.user.update({
+    where: { userId },
+    data: updateData,
+    include: userInclude,
+  });
+  return omitPassword(updated);
+}
+
+/**
+ * Admin update (PUT /users/:userId). Only username, email, password and
+ * roleIds can change. A super-admin account can only be changed by a
+ * super-admin, and a non-super-admin can only add or remove roles whose
+ * permissions they hold.
+ */
+export async function updateUser(userId, body, actor, db = prisma) {
+  const data = pickFields(body, ADMIN_FIELDS);
+  const target = await db.user.findUniqueOrThrow({ where: { userId }, include: userInclude });
+  assertMayManageUser(actor, target);
+
+  const updateData = {};
+  if (data.username !== undefined) updateData.username = data.username;
+  if (data.email !== undefined) updateData.email = data.email;
+  if (data.password !== undefined) {
+    updateData.passwordHash = await bcrypt.hash(data.password, 10);
   }
-  const user = await prisma.user.update({
+  if (data.roleIds !== undefined) {
+    const currentIds = (target.customRoles ?? []).map((r) => r.id);
+    const roles = await db.customRole.findMany({
+      where: { id: { in: [...new Set([...currentIds, ...data.roleIds])] } },
+    });
+    assertMayAssignRoles(actor, currentIds, data.roleIds, roles);
+    updateData.customRoles = { set: data.roleIds.map((id) => ({ id })) };
+  }
+
+  const user = await db.user.update({
     where: { userId },
     data: updateData,
     include: userInclude,
@@ -92,8 +169,10 @@ export async function updateUser(userId, data) {
   return omitPassword(user);
 }
 
-export async function deleteUser(userId) {
-  await prisma.user.delete({ where: { userId } });
+export async function deleteUser(userId, actor, db = prisma) {
+  const target = await db.user.findUniqueOrThrow({ where: { userId } });
+  assertMayManageUser(actor, target);
+  await db.user.delete({ where: { userId } });
 }
 
 /**

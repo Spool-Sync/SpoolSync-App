@@ -436,13 +436,19 @@ paths:
       security:
         - bearerAuth: []
       summary: Update the current user
-      description: Requires an authenticated caller (any role). Updates the caller's own profile fields.
+      description: >-
+        Requires a signed-in user (a JWT, not an API token; API tokens get `403`).
+        Only `username`, `email` and `password` can change. A new `password` needs
+        `currentPassword` when the account already has a password (see `hasPassword`
+        on `GET /users/me`); a wrong or missing one returns `400`. Any other field,
+        such as `isSuperAdmin` or `roleIds`, is refused with `400`: roles and admin
+        rights are only changed by an administrator through `PUT /users/{userId}`.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/UserUpdateInput'
+              $ref: '#/components/schemas/SelfUpdateInput'
       responses:
         '200':
           description: Updated user.
@@ -454,6 +460,10 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
 
   /users/me/logout:
     post:
@@ -586,7 +596,11 @@ paths:
       security:
         - bearerAuth: []
       summary: Create a user
-      description: Requires `users:create`. Creates an account and attaches the given roles.
+      description: >-
+        Requires `users:create`. Creates an account and attaches the given roles.
+        Only `username`, `email`, `password` and `roleIds` are accepted; any other
+        field is refused with `400`. A caller who is not a super-admin can only
+        attach roles whose permissions they hold themselves (`403` otherwise).
       requestBody:
         required: true
         content:
@@ -638,7 +652,12 @@ paths:
       security:
         - bearerAuth: []
       summary: Update a user
-      description: Requires `users:edit`. Updates the account's fields and roles.
+      description: >-
+        Requires `users:edit`. Updates the account's `username`, `email`, `password`
+        and `roleIds`; any other field, such as `isSuperAdmin`, is refused with `400`.
+        A caller who is not a super-admin can only add or remove roles whose
+        permissions they hold themselves, and cannot change a super-admin account
+        (`403` in both cases).
       requestBody:
         required: true
         content:
@@ -666,7 +685,7 @@ paths:
       security:
         - bearerAuth: []
       summary: Delete a user
-      description: Requires `users:delete`.
+      description: Requires `users:delete`. Only a super-admin can delete a super-admin account (`403` otherwise).
       responses:
         '204':
           $ref: '#/components/responses/NoContent'
@@ -725,7 +744,7 @@ paths:
       security:
         - bearerAuth: []
       summary: Create a role
-      description: Requires `roles:create`.
+      description: Requires `roles:create`. A caller who is not a super-admin can only put permissions they hold on the role (`403` otherwise).
       requestBody:
         required: true
         content:
@@ -777,7 +796,7 @@ paths:
       security:
         - bearerAuth: []
       summary: Update a role
-      description: Requires `roles:edit`.
+      description: Requires `roles:edit`. A caller who is not a super-admin can only put permissions they hold on the role, and cannot edit a role that carries permissions they do not hold (`403` otherwise).
       requestBody:
         required: true
         content:
@@ -6914,10 +6933,14 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Role'
+        hasPassword:
+          type: boolean
+          description: Only on `GET /users/me` for a signed-in user. Whether the account has a local password, so a password change needs `currentPassword`.
 
     UserCreateInput:
       type: object
       required: [username, email, password]
+      additionalProperties: false
       properties:
         username:
           type: string
@@ -6933,14 +6956,38 @@ components:
             type: string
             format: uuid
 
-    UserUpdateInput:
+    SelfUpdateInput:
       type: object
+      additionalProperties: false
+      description: The fields a user may change on their own account. Any other field is refused.
       properties:
         username:
           type: string
         email:
           type: string
           format: email
+        password:
+          type: string
+          format: password
+          description: The new password.
+        currentPassword:
+          type: string
+          format: password
+          description: Required with `password` when the account already has a password.
+
+    UserUpdateInput:
+      type: object
+      additionalProperties: false
+      description: The fields a user admin may change. Any other field, such as `isSuperAdmin`, is refused.
+      properties:
+        username:
+          type: string
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          format: password
         roleIds:
           type: array
           items:

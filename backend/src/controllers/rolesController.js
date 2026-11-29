@@ -20,7 +20,7 @@ export async function getRole(req, res, next) {
 
 export async function createRole(req, res, next) {
   try {
-    const role = await rolesService.createRole(req.body);
+    const role = await rolesService.createRole(req.body, req.user);
     res.status(201).json(role);
   } catch (err) {
     next(err);
@@ -29,7 +29,7 @@ export async function createRole(req, res, next) {
 
 export async function updateRole(req, res, next) {
   try {
-    const role = await rolesService.updateRole(req.params.id, req.body);
+    const role = await rolesService.updateRole(req.params.id, req.body, req.user);
     res.json(role);
   } catch (err) {
     next(err);
