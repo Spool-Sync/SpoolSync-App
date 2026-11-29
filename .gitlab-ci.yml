@@ -117,7 +117,7 @@ build:
     - docker push "$IMAGE:latest"
 
 # ---------------------------------------------------------------------------
-# deploy — Helm upgrade into the Prague cluster, then schema push + first seed
+# deploy — Helm upgrade into the Prague cluster, then schema push (the backend creates the first admin itself)
 # (same steps as deploy.sh).
 # ---------------------------------------------------------------------------
 
@@ -165,11 +165,9 @@ deploy:
       kubectl exec -n "$NAMESPACE" deployment/"$RELEASE"-backend -- \
         npx prisma db push --skip-generate --accept-data-loss
 
-      USER_COUNT=$(kubectl exec -n "$NAMESPACE" deployment/"$RELEASE"-backend -- \
-        node -e "const{PrismaClient}=require('@prisma/client');const p=new PrismaClient();p.user.count().then(n=>{console.log(n);p.\$disconnect()})" 2>/dev/null || echo 0)
-      if [ "$USER_COUNT" = "0" ]; then
-        kubectl exec -n "$NAMESPACE" deployment/"$RELEASE"-backend -- node prisma/seed.js
-      fi
+      # The backend creates the first administrator itself on first start, and
+      # prints its password only to the backend pod's logs. Don't seed here: the
+      # password would land in this job log.
       echo "SpoolSync $TAG live in $NAMESPACE"
   environment:
     name: production
