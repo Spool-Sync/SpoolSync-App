@@ -111,7 +111,7 @@
           </v-col>
         </v-row>
 
-        <!-- Sort + Group controls -->
+        <!-- List controls (sorting is on the table headers) -->
         <v-row dense class="mb-3 align-center">
           <v-col cols="auto">
             <v-switch
@@ -123,34 +123,6 @@
               inset
               @update:model-value="resetAndLoad"
             />
-          </v-col>
-          <v-col cols="auto" class="d-flex align-center ga-2">
-            <v-select
-              v-model="sortBy"
-              :items="sortOptions"
-              item-title="label"
-              item-value="value"
-              label="Sort by"
-              variant="outlined"
-              density="compact"
-              hide-details
-              style="min-width: 152px"
-              @update:modelValue="onSortChange"
-            />
-            <v-btn-toggle
-              v-model="sortOrder"
-              mandatory
-              density="compact"
-              variant="outlined"
-              @update:modelValue="onSortChange"
-            >
-              <v-btn value="asc"  size="small">
-                <v-icon size="18">mdi-sort-ascending</v-icon>
-              </v-btn>
-              <v-btn value="desc" size="small">
-                <v-icon size="18">mdi-sort-descending</v-icon>
-              </v-btn>
-            </v-btn-toggle>
           </v-col>
         </v-row>
 
@@ -537,15 +509,8 @@ const sortBy = ref('createdAt');
 const sortOrder = ref('desc');
 const groupBy = computed(() => authStore.preferences.tableGroupBy ?? 'material');
 
-const sortOptions = [
-  { label: 'Date Added', value: 'createdAt' },
-  { label: 'Weight',     value: 'weight' },
-  { label: 'Brand',      value: 'brand' },
-  { label: 'Material',   value: 'material' },
-  { label: 'Status',     value: 'orderStatus' },
-  { label: 'NFC Tag',    value: 'nfcTagId' },
-  { label: 'Color (Hue)', value: 'hue' },
-];
+// Sorts the table headers offer; createdAt (newest first) is the default.
+const COLUMN_SORTS = ['brand', 'material', 'weight', 'orderStatus', 'nfcTagId'];
 
 let searchTimer = null;
 function debouncedLoad() {
@@ -600,9 +565,8 @@ async function loadPage() {
 
 function onTableOptions({ page: p, itemsPerPage: ps, sortBy: sb, sortOrder: so }) {
   // A header click sets a column sort; clicking a third time clears it, which
-  // falls back to the default (newest first). The table reports no column
-  // sort while the dropdown holds a column-less key (createdAt/hue): keep it.
-  const columnSorted = ['brand', 'material', 'weight', 'orderStatus', 'nfcTagId'].includes(sortBy.value);
+  // falls back to the default (newest first).
+  const columnSorted = COLUMN_SORTS.includes(sortBy.value);
   let nextBy = sortBy.value;
   let nextOrder = sortOrder.value;
   if (sb) { nextBy = sb; nextOrder = so ?? 'asc'; }
@@ -708,8 +672,15 @@ function formatGrams(g) {
 
 // ── Lifecycle ─────────────────────────────────────────────────────────────────
 onMounted(async () => {
-  sortBy.value    = authStore.preferences.spoolSortBy    ?? 'createdAt';
-  sortOrder.value = authStore.preferences.spoolSortOrder ?? 'desc';
+  // A saved sort without a column (e.g. the old colour/hue sort) falls back to newest first.
+  const savedSort = authStore.preferences.spoolSortBy;
+  if (COLUMN_SORTS.includes(savedSort)) {
+    sortBy.value    = savedSort;
+    sortOrder.value = authStore.preferences.spoolSortOrder === 'asc' ? 'asc' : 'desc';
+  } else {
+    sortBy.value    = 'createdAt';
+    sortOrder.value = 'desc';
+  }
 
   await Promise.all([
     loadPage(),
