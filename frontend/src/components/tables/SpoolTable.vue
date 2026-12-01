@@ -8,6 +8,7 @@
     :items-per-page-options="perPageOptions"
     :page="page"
     :group-by="tableGroupBy"
+    :sort-by="tableSortBy"
     :row-props="rowProps"
     rounded="xl"
     hover
@@ -211,6 +212,14 @@ const props = defineProps({
   page: { type: Number, default: 1 },
   itemsPerPage: { type: Number, default: 25 },
   groupBy: { type: String, default: "none" },
+  // Server-side sort (backend sortBy keys: brand, material, weight,
+  // orderStatus, nfcTagId, createdAt, hue). Headers whose key matches show
+  // the indicator; createdAt/hue have no column.
+  // Only the paged spools list sorts on the server; other users pass a plain
+  // list and get fixed headers.
+  sortable: { type: Boolean, default: false },
+  sortBy: { type: String, default: null },
+  sortOrder: { type: String, default: "desc" },
   draggable: { type: Boolean, default: false },
   dragSpoolId: { type: String, default: null },
 });
@@ -228,18 +237,27 @@ const { smAndDown } = useDisplay();
 const perPageOptions = [10, 25, 50, 100];
 
 const headers = computed(() => [
-  { title: "Filament", key: "filament", sortable: false },
-  { title: "Material", key: "material", sortable: false },
-  { title: "Weight", key: "weight", sortable: false },
-  { title: "Status", key: "orderStatus", sortable: false },
+  { title: "Filament", key: "filament", sortable: props.sortable },
+  { title: "Material", key: "material", sortable: props.sortable },
+  { title: "Weight", key: "weight", sortable: props.sortable },
+  { title: "Status", key: "orderStatus", sortable: props.sortable },
   ...(!smAndDown.value
     ? [
         { title: "Location", key: "location", sortable: false },
-        { title: "NFC Tag", key: "nfcTagId", sortable: false },
+        { title: "NFC Tag", key: "nfcTagId", sortable: props.sortable },
       ]
     : []),
   { title: "Actions", key: "actions", sortable: false, align: "end" },
 ]);
+
+// Column key <-> backend sortBy key. Filament sorts by brand, then name.
+const COLUMN_TO_SORT = { filament: "brand", material: "material", weight: "weight", orderStatus: "orderStatus", nfcTagId: "nfcTagId" };
+const SORT_TO_COLUMN = Object.fromEntries(Object.entries(COLUMN_TO_SORT).map(([c, s]) => [s, c]));
+
+const tableSortBy = computed(() => {
+  const column = SORT_TO_COLUMN[props.sortBy];
+  return column ? [{ key: column, order: props.sortOrder === "asc" ? "asc" : "desc" }] : [];
+});
 
 // Map groupBy preference to Vuetify group-by config
 const tableGroupBy = computed(() => {
@@ -268,11 +286,12 @@ function rowProps({ item }) {
 }
 
 function onOptions({ page, itemsPerPage, sortBy }) {
-  const sort = sortBy?.[0];
+  // Vuetify may prepend the group-by keys to sortBy; only real columns count.
+  const sort = sortBy?.find((s) => COLUMN_TO_SORT[s.key]);
   emit("update:options", {
     page,
     itemsPerPage,
-    sortBy: sort?.key ?? null,
+    sortBy: sort ? COLUMN_TO_SORT[sort.key] : null,
     sortOrder: sort?.order ?? null,
   });
 }

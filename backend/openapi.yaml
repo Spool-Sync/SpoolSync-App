@@ -1583,7 +1583,7 @@ paths:
       security:
         - bearerAuth: []
       summary: List spools
-      description: Requires `spools:view`. Paged. Filters include the printer, storage location, material, colour, order status and archive state, and the free-text `search`. Sorting uses `sortBy` (weight, createdAt, brand, material or hue) and `sortOrder`. Spent spools are hidden unless `includeSpent=true`.
+      description: Requires `spools:view`. Paged. Filters include the printer, storage location, material, colour, order status and archive state, and the free-text `search`. Sorting uses `sortBy` (weight, createdAt, brand, material, orderStatus, nfcTagId or hue) and `sortOrder`. Spent spools are hidden unless `includeSpent=true`.
       parameters:
         - name: page
           in: query
@@ -1646,7 +1646,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [weight, createdAt, brand, material, hue]
+            enum: [weight, createdAt, brand, material, orderStatus, nfcTagId, hue]
         - name: sortOrder
           in: query
           schema:

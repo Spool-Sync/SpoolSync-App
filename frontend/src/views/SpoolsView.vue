@@ -161,6 +161,9 @@
               :page="page"
               :items-per-page="pageSize"
               :group-by="groupBy"
+              sortable
+              :sort-by="sortBy"
+              :sort-order="sortOrder"
               :draggable="true"
               :drag-spool-id="dragSpoolId"
               @edit="openEdit"
@@ -538,6 +541,9 @@ const sortOptions = [
   { label: 'Date Added', value: 'createdAt' },
   { label: 'Weight',     value: 'weight' },
   { label: 'Brand',      value: 'brand' },
+  { label: 'Material',   value: 'material' },
+  { label: 'Status',     value: 'orderStatus' },
+  { label: 'NFC Tag',    value: 'nfcTagId' },
   { label: 'Color (Hue)', value: 'hue' },
 ];
 
@@ -592,7 +598,23 @@ async function loadPage() {
   }
 }
 
-function onTableOptions({ page: p, itemsPerPage: ps }) {
+function onTableOptions({ page: p, itemsPerPage: ps, sortBy: sb, sortOrder: so }) {
+  // A header click sets a column sort; clicking a third time clears it, which
+  // falls back to the default (newest first). The table reports no column
+  // sort while the dropdown holds a column-less key (createdAt/hue): keep it.
+  const columnSorted = ['brand', 'material', 'weight', 'orderStatus', 'nfcTagId'].includes(sortBy.value);
+  let nextBy = sortBy.value;
+  let nextOrder = sortOrder.value;
+  if (sb) { nextBy = sb; nextOrder = so ?? 'asc'; }
+  else if (columnSorted) { nextBy = 'createdAt'; nextOrder = 'desc'; }
+
+  if (nextBy !== sortBy.value || nextOrder !== sortOrder.value) {
+    sortBy.value = nextBy;
+    sortOrder.value = nextOrder;
+    onSortChange();
+    return;
+  }
+  if (p === page.value && ps === pageSize.value) return; // echo of a change already loaded
   page.value = p;
   pageSize.value = ps;
   loadPage();
@@ -619,7 +641,7 @@ const summaryHeaders = [
 const summarySortBy = computed(() => {
   const pref = authStore.preferences.spoolSortBy ?? 'createdAt';
   const order = authStore.preferences.spoolSortOrder ?? 'desc';
-  const keyMap = { brand: 'brand', weight: 'remaining', hue: 'remaining', createdAt: 'brand' };
+  const keyMap = { brand: 'brand', material: 'material', weight: 'remaining', hue: 'remaining', createdAt: 'brand' };
   return [{ key: keyMap[pref] ?? 'brand', order }];
 });
 

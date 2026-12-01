@@ -171,18 +171,22 @@ export async function list({ locationId, printerId, orderStatus, search, materia
   }
 
   // Prisma-based sorts
+  // Each sort is a list of keys; spoolId at the end keeps paging stable when
+  // many rows tie (same material, same order status, no NFC tag…).
   const prismaSort = {
-    weight:    { currentWeight_g: orderByDir },
-    createdAt: { createdAt: orderByDir },
-    brand:     { filamentType: { brand: orderByDir } },
-    material:  { filamentType: { material: orderByDir } },
+    weight:      [{ currentWeight_g: orderByDir }],
+    createdAt:   [{ createdAt: orderByDir }],
+    brand:       [{ filamentType: { brand: orderByDir } }, { filamentType: { name: orderByDir } }],
+    material:    [{ filamentType: { material: orderByDir } }],
+    orderStatus: [{ orderStatus: orderByDir }],
+    nfcTagId:    [{ nfcTagId: { sort: orderByDir, nulls: 'last' } }],
   };
-  const primaryOrder = prismaSort[sortBy] ?? { createdAt: orderByDir };
+  const primaryOrder = prismaSort[sortBy] ?? prismaSort.createdAt;
   const groupPrimarySort =
     groupBy === 'material' && sortBy !== 'material' ? { filamentType: { material: 'asc' } } :
     groupBy === 'brand'    && sortBy !== 'brand'    ? { filamentType: { brand: 'asc' } } :
     null;
-  const orderBy = groupPrimarySort ? [groupPrimarySort, primaryOrder] : primaryOrder;
+  const orderBy = [...(groupPrimarySort ? [groupPrimarySort] : []), ...primaryOrder, { spoolId: 'asc' }];
 
   const [items, total] = await Promise.all([
     prisma.spool.findMany({ where, include: spoolInclude, orderBy, skip: (pg - 1) * ps, take: ps }),
