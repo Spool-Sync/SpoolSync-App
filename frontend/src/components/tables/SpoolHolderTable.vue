@@ -8,6 +8,7 @@
     :items-per-page-options="[10, 25, 50]"
     rounded="xl"
     hover
+    :row-props="({ item }) => (holderStore.isDeviceOnline(item) === false ? { class: 'row-offline' } : {})"
     @click:row="(_event, { item }) => $router.push(`/spool-holders/${item.spoolHolderId}`)"
   >
     <template #item.assignment="{ item }">
@@ -22,7 +23,15 @@
     </template>
 
     <template #item.esp32="{ item }">
-      <span v-if="item.esp32Device">{{ item.esp32Device.name }}</span>
+      <span v-if="item.esp32Device" class="d-inline-flex align-center ga-1">
+        <v-icon
+          size="10"
+          :color="holderStore.isDeviceOnline(item) ? 'success' : 'grey'"
+          :title="holderStore.isDeviceOnline(item) ? 'Online' : 'Offline'"
+        >mdi-circle</v-icon>
+        {{ item.esp32Device.name }}
+        <span v-if="!holderStore.isDeviceOnline(item)" class="text-caption text-medium-emphasis">(offline)</span>
+      </span>
       <span v-else class="text-medium-emphasis">—</span>
     </template>
 
@@ -83,6 +92,9 @@
 import { computed } from 'vue';
 import { useDisplay } from 'vuetify';
 import { assignmentColor, assignmentIcon, assignmentLabel } from '@/utils/spoolHolderTypes';
+import { useSpoolHolderStore } from '@/store/spoolHolders';
+
+const holderStore = useSpoolHolderStore();
 
 const props = defineProps({
   holders: { type: Array, default: () => [] },
@@ -116,3 +128,11 @@ const headers = computed(() => [
 ]);
 
 </script>
+
+<style scoped>
+/* Holder whose ESP32 board is offline: grey out the whole row. */
+:deep(tr.row-offline) {
+  opacity: 0.45;
+  filter: grayscale(1);
+}
+</style>

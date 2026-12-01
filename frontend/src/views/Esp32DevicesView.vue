@@ -15,6 +15,7 @@
       item-value="deviceId"
       rounded="lg"
       style="cursor: pointer"
+      :row-props="({ item }) => (item.online ? {} : { class: 'row-offline' })"
       @click:row="(_, { item }) => $router.push(`/esp32-devices/${item.deviceId}`)"
     >
       <template #item.online="{ item }">
@@ -80,3 +81,11 @@ async function handleDelete(deviceId) {
   await store.deleteDevice(deviceId);
 }
 </script>
+
+<style scoped>
+/* Offline board: grey out the whole row. */
+:deep(tr.row-offline) {
+  opacity: 0.45;
+  filter: grayscale(1);
+}
+</style>

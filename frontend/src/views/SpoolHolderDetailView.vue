@@ -339,6 +339,15 @@
                   {{ holder.esp32Device.ipAddress }}
                 </div>
               </div>
+              <div>
+                <span class="text-caption text-medium-emphasis">Status</span>
+                <div>
+                  <v-chip size="x-small" variant="tonal"
+                    :color="spoolHolderStore.isDeviceOnline(holder) ? 'success' : undefined">
+                    {{ spoolHolderStore.isDeviceOnline(holder) ? "Online" : "Offline" }}
+                  </v-chip>
+                </div>
+              </div>
               <div v-if="holder.esp32Device.lastSeen">
                 <span class="text-caption text-medium-emphasis">Last Seen</span>
                 <div class="text-body-2">

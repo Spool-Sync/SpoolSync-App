@@ -1,6 +1,7 @@
 import { PrismaClient } from '@prisma/client';
 import { getIO } from '../websocket/index.js';
 import { updateWeight } from './spoolService.js';
+import { isOnline as isDeviceOnline } from './esp32Presence.js';
 
 const prisma = new PrismaClient();
 
@@ -55,8 +56,14 @@ const holderInclude = {
   associatedSpool: { include: { filamentType: true } },
 };
 
+/** Adds the board's live connection state to `esp32Device.online`. */
+function withPresence(holder) {
+  if (!holder?.esp32Device) return holder;
+  return { ...holder, esp32Device: { ...holder.esp32Device, online: isDeviceOnline(holder.esp32Device.deviceId) } };
+}
+
 export async function create(data) {
-  const holder = await prisma.spoolHolder.create({ data, include: holderInclude });
+  const holder = withPresence(await prisma.spoolHolder.create({ data, include: holderInclude }));
   getIO()?.emit('holder:created', holder);
   return holder;
 }
@@ -66,11 +73,12 @@ export async function list(filters = {}) {
   if (filters.assignmentType) where.assignmentType = filters.assignmentType;
   if (filters.esp32DeviceId) where.esp32DeviceId = filters.esp32DeviceId;
   if (filters.excludeAssignmentType) where.assignmentType = { not: filters.excludeAssignmentType };
-  return prisma.spoolHolder.findMany({ where, include: holderInclude, orderBy: { name: 'asc' } });
+  const holders = await prisma.spoolHolder.findMany({ where, include: holderInclude, orderBy: { name: 'asc' } });
+  return holders.map(withPresence);
 }
 
 export async function getById(spoolHolderId) {
-  return prisma.spoolHolder.findUniqueOrThrow({ where: { spoolHolderId }, include: holderInclude });
+  return withPresence(await prisma.spoolHolder.findUniqueOrThrow({ where: { spoolHolderId }, include: holderInclude }));
 }
 
 export async function update(spoolHolderId, data) {
@@ -87,7 +95,7 @@ export async function update(spoolHolderId, data) {
       });
     }
   }
-  const holder = await prisma.spoolHolder.update({ where: { spoolHolderId }, data, include: holderInclude });
+  const holder = withPresence(await prisma.spoolHolder.update({ where: { spoolHolderId }, data, include: holderInclude }));
   getIO()?.emit('holder:updated', holder);
   return holder;
 }
@@ -109,14 +117,14 @@ export async function remove(spoolHolderId) {
 }
 
 export async function calibrate(spoolHolderId, { offset, scale }) {
-  const holder = await prisma.spoolHolder.update({
+  const holder = withPresence(await prisma.spoolHolder.update({
     where: { spoolHolderId },
     data: {
       ...(offset !== undefined && { loadCellOffset: offset }),
       ...(scale !== undefined && { loadCellScale: scale }),
     },
     include: holderInclude,
-  });
+  }));
   getIO()?.emit('holder:updated', holder);
   return holder;
 }

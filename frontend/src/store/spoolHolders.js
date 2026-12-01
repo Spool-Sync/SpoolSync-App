@@ -15,6 +15,7 @@ export const useSpoolHolderStore = defineStore('spoolHolders', () => {
     try {
       const { data } = await apiClient.get('/spool-holders', { params: filters });
       holders.value = data;
+      devicePresence.value = {}; // the fetched esp32Device.online is current
     } catch (err) {
       error.value = err.response?.data?.message || 'Failed to load spool holders';
     } finally {
@@ -56,6 +57,21 @@ export const useSpoolHolderStore = defineStore('spoolHolders', () => {
     const idx = holders.value.findIndex((h) => h.spoolHolderId === spoolHolderId);
     if (idx !== -1) holders.value[idx] = data;
     return data;
+  }
+
+  // ESP32 board live state from esp32Device:presence, deviceId → online.
+  // Overrides the `esp32Device.online` a holder was fetched with.
+  const devicePresence = ref({});
+
+  function handleDevicePresence({ deviceId, online }) {
+    devicePresence.value = { ...devicePresence.value, [deviceId]: online };
+  }
+
+  /** Whether the holder's ESP32 board is connected, or null when it has none. */
+  function isDeviceOnline(holder) {
+    const dev = holder?.esp32Device;
+    if (!dev) return null;
+    return devicePresence.value[dev.deviceId] ?? dev.online ?? false;
   }
 
   function handleHolderUpdate(update) {
@@ -105,6 +121,8 @@ export const useSpoolHolderStore = defineStore('spoolHolders', () => {
     deleteHolder,
     calibrate,
     handleHolderUpdate,
+    handleDevicePresence,
+    isDeviceOnline,
     handleHolderCreated,
     handleHolderDeleted,
     handleIngestUpdate,
