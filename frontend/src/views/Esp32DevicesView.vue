@@ -17,6 +17,12 @@
       style="cursor: pointer"
       @click:row="(_, { item }) => $router.push(`/esp32-devices/${item.deviceId}`)"
     >
+      <template #item.online="{ item }">
+        <v-chip size="small" variant="tonal" :color="item.online ? 'success' : undefined"
+          :prepend-icon="item.online ? 'mdi-lan-connect' : 'mdi-lan-disconnect'">
+          {{ item.online ? 'Online' : 'Offline' }}
+        </v-chip>
+      </template>
       <template #item.lastSeen="{ item }">
         {{ item.lastSeen ? new Date(item.lastSeen).toLocaleString() : '—' }}
       </template>
@@ -52,6 +58,7 @@ const { smAndDown } = useDisplay();
 
 const headers = computed(() => [
   { title: 'Name', key: 'name', sortable: true },
+  { title: 'Status', key: 'online', sortable: true },
   ...(!smAndDown.value ? [
     { title: 'IP Address', key: 'ipAddress', sortable: false },
   ] : []),

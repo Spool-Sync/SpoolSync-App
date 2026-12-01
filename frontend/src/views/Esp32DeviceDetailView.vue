@@ -4,6 +4,10 @@
     <div class="d-flex align-center mb-4">
       <v-btn icon="mdi-arrow-left" variant="text" class="mr-2" @click="$router.push('/esp32-devices')" />
       <h1 class="text-h5 font-weight-bold">{{ device.name }}</h1>
+      <v-chip size="small" variant="tonal" class="ml-3" :color="device.online ? 'success' : undefined"
+        :prepend-icon="device.online ? 'mdi-lan-connect' : 'mdi-lan-disconnect'">
+        {{ device.online ? 'Online' : 'Offline' }}
+      </v-chip>
       <v-spacer />
       <v-btn color="primary" prepend-icon="mdi-plus" @click="openAddChannel(null)">
         Add Channel Manually
@@ -226,7 +230,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue';
+import { ref, onMounted, onUnmounted } from 'vue';
 import { useRoute } from 'vue-router';
 import { useEsp32DeviceStore } from '@/store/esp32Devices';
 import { useSpoolHolderStore } from '@/store/spoolHolders';
@@ -348,4 +352,14 @@ async function onChannelSaved() {
 }
 
 onMounted(load);
+
+// Follow the board's live connection state (esp32Device:presence).
+const stopPresence = deviceStore.$onAction(({ name, args }) => {
+  if (name !== 'handleDevicePresence') return;
+  const { deviceId, online, lastSeen } = args[0] ?? {};
+  if (device.value && deviceId === device.value.deviceId) {
+    device.value = { ...device.value, online, ...(lastSeen && { lastSeen }) };
+  }
+});
+onUnmounted(stopPresence);
 </script>

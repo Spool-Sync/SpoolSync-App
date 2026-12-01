@@ -18,7 +18,7 @@ const PRINCIPALS = {
 const DEVICE = { deviceId: 'd-1', uniqueDeviceId: 'esp-1', deviceTokenHash: 'h' };
 const DEVICE_TOKEN = 'dev_good';
 
-const calls = { reports: [], logs: [], cameraSubs: [] };
+const calls = { reports: [], logs: [], cameraSubs: [], presence: [] };
 let legacy = false;
 
 const deps = {
@@ -32,6 +32,9 @@ const deps = {
   report: async (device, body) => {
     calls.reports.push({ device, body });
     return device;
+  },
+  setDevicePresence: async (deviceId, socketId, online) => {
+    calls.presence.push({ deviceId, socketId, online });
   },
   reconcile: async () => {},
   saveLog: async (entry) => {
@@ -191,6 +194,43 @@ test('a device socket reports for its own device only', async () => {
   getIO().emit('printer:updated', { printerId: 'p-1' });
   assert.equal(await got, false);
   device.disconnect();
+});
+
+test('a device socket marks its board online until it disconnects; user sockets do not', async () => {
+  await tick(); // let earlier tests' device disconnects settle
+  const start = calls.presence.length;
+  const user = await connect({ auth: { token: 'jwt-esp32-editor' } });
+  await user.timeout(2000).emitWithAck('esp32:report', { uniqueDeviceId: 'esp-1' });
+  await tick();
+  assert.equal(calls.presence.length, start, 'a user reporting for a device is not the device');
+
+  const device = await connect({ auth: { deviceToken: DEVICE_TOKEN } });
+  await tick();
+  assert.deepEqual(calls.presence.slice(start).map((p) => [p.deviceId, p.online]), [['d-1', true]]);
+  // Reports on the same socket do not re-announce it.
+  await device.timeout(2000).emitWithAck('esp32:report', { uniqueDeviceId: 'esp-1' });
+  await tick();
+  assert.equal(calls.presence.length, start + 1);
+
+  device.disconnect();
+  user.disconnect();
+  await tick();
+  const events = calls.presence.slice(start);
+  assert.deepEqual(events.map((p) => [p.deviceId, p.online]), [['d-1', true], ['d-1', false]]);
+  assert.equal(events[0].socketId, events[1].socketId);
+});
+
+test('presence: a device stays online until its last socket closes', async () => {
+  const presence = await import('../src/services/esp32Presence.js');
+  presence.reset();
+  assert.equal(presence.connected('d', 's1'), true);
+  assert.equal(presence.connected('d', 's2'), false);
+  assert.equal(presence.isOnline('d'), true);
+  assert.equal(presence.disconnected('d', 's1'), false);
+  assert.equal(presence.isOnline('d'), true);
+  assert.equal(presence.disconnected('d', 's2'), true);
+  assert.equal(presence.isOnline('d'), false);
+  assert.equal(presence.disconnected('d', 's2'), false, 'a repeated close is not a transition');
 });
 
 test('the device token is accepted from the X-Device-Token header and the query string', async () => {

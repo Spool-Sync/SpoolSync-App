@@ -3,6 +3,7 @@ import { randomBytes } from 'crypto';
 import { getIO } from '../websocket/index.js';
 import { hashToken } from './apiTokenService.js';
 import * as spoolHolderService from './spoolHolderService.js';
+import * as presence from './esp32Presence.js';
 import logger from '../middleware/logger.js';
 
 const prisma = new PrismaClient();
@@ -83,12 +84,33 @@ function generateRawDeviceToken() {
   return DEVICE_TOKEN_PREFIX + randomBytes(20).toString('hex');
 }
 
-/** A device as the API and the WebSocket show it: never the token hash. */
+/**
+ * A device as the API and the WebSocket show it: never the token hash, plus
+ * `online` — whether the board has a live WebSocket connection right now.
+ */
 export function sanitize(device) {
   if (!device) return device;
   // eslint-disable-next-line no-unused-vars
   const { deviceTokenHash, ...rest } = device;
-  return { ...rest, hasDeviceToken: !!deviceTokenHash };
+  return { ...rest, hasDeviceToken: !!deviceTokenHash, online: presence.isOnline(device.deviceId) };
+}
+
+/**
+ * A device socket opened or closed. On the online/offline transition, stamps
+ * lastSeen and broadcasts `esp32Device:presence` { deviceId, online, lastSeen }.
+ */
+export async function setPresence(deviceId, socketId, isConnected) {
+  const changed = isConnected ? presence.connected(deviceId, socketId) : presence.disconnected(deviceId, socketId);
+  if (!changed) return;
+  const lastSeen = new Date();
+  logger.info(`[esp32] device=${deviceId} ${isConnected ? 'online' : 'offline'}`);
+  try {
+    await prisma.esp32Device.update({ where: { deviceId }, data: { lastSeen } });
+  } catch (err) {
+    // The device may have been deleted while connected.
+    logger.debug(`[esp32] lastSeen update for device=${deviceId} skipped: ${err.message}`);
+  }
+  getIO()?.emit('esp32Device:presence', { deviceId, online: presence.isOnline(deviceId), lastSeen });
 }
 
 /**

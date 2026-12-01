@@ -58,9 +58,15 @@ export const useEsp32DeviceStore = defineStore('esp32Devices', () => {
     }
   }
 
+  /** `esp32Device:presence` — the board's WebSocket connected or dropped. */
+  function handleDevicePresence({ deviceId, online, lastSeen }) {
+    const idx = devices.value.findIndex((d) => d.deviceId === deviceId);
+    if (idx !== -1) devices.value[idx] = { ...devices.value[idx], online, ...(lastSeen && { lastSeen }) };
+  }
+
   function handleDeviceDeleted({ deviceId }) {
     devices.value = devices.value.filter((d) => d.deviceId !== deviceId);
   }
 
-  return { devices, loading, error, fetchDevices, fetchDevice, updateDevice, regenerateToken, deleteDevice, handleDeviceCreated, handleDeviceUpdated, handleDeviceDeleted };
+  return { devices, loading, error, fetchDevices, fetchDevice, updateDevice, regenerateToken, deleteDevice, handleDeviceCreated, handleDeviceUpdated, handleDevicePresence, handleDeviceDeleted };
 });

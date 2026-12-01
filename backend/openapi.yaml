@@ -6779,9 +6779,13 @@ components:
           description: Whether a report token has been issued. The token itself is never returned after it is issued.
         ipAddress:
           type: [string, 'null']
+        online:
+          type: boolean
+          description: Whether the device has a live WebSocket connection right now. A board that loses power or network is shown offline within about 45 seconds. Changes are pushed as the `esp32Device:presence` event, with `{ deviceId, online, lastSeen }`.
         lastSeen:
           type: [string, 'null']
           format: date-time
+          description: The last report, connect or disconnect.
         detectedChannels:
           type: [array, 'null']
           description: Channels found on the last report.

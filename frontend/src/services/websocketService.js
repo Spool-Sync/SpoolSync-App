@@ -198,6 +198,10 @@ export const websocketService = {
       useEsp32DeviceStore().handleDeviceUpdated(data);
     });
 
+    socket.on('esp32Device:presence', (data) => {
+      useEsp32DeviceStore().handleDevicePresence(data);
+    });
+
     socket.on('esp32Device:deleted', (data) => {
       useEsp32DeviceStore().handleDeviceDeleted(data);
     });

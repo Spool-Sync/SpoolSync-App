@@ -143,6 +143,7 @@ const defaultDeps = {
   authorizeReport: esp32DeviceService.authorizeReport,
   findDeviceByUniqueId: esp32DeviceService.findByUniqueDeviceId,
   report: esp32DeviceService.report,
+  setDevicePresence: esp32DeviceService.setPresence,
   reconcile: reconcileAllConnectServerHolders,
   saveLog,
   subscribeToFrames,
@@ -281,11 +282,30 @@ export function initWebsocket(httpServer, overrides = {}) {
       logger.debug(`[ws:any] socket=${socket.id.slice(0, 6)} ${who} event=${event}`);
     });
 
+    // ── ESP32 presence ─────────────────────────────────────────────────────
+    // A device socket marks its board online while it stays open. A token
+    // socket is known at connect; a legacy (token-less) one from its first
+    // accepted report.
+    let presenceDeviceId = null;
+    const markDeviceOnline = (deviceId) => {
+      if (presenceDeviceId || !deviceId) return;
+      presenceDeviceId = deviceId;
+      Promise.resolve()
+        .then(() => deps.setDevicePresence(deviceId, socket.id, true))
+        .catch((err) => logger.error(`[ws] device presence failed: ${err.message}`));
+    };
+    if (isDevice) markDeviceOnline(principal.device?.deviceId);
+
     // Per-socket camera unsubscribe functions: printerId → unsubFn
     const cameraUnsubs = new Map();
 
     socket.on('disconnect', () => {
       logger.info(`WebSocket client disconnected: ${socket.id} (${who})`);
+      if (presenceDeviceId) {
+        Promise.resolve()
+          .then(() => deps.setDevicePresence(presenceDeviceId, socket.id, false))
+          .catch((err) => logger.error(`[ws] device presence failed: ${err.message}`));
+      }
       if (expiryTimer) clearTimeout(expiryTimer);
       for (const unsub of cameraUnsubs.values()) unsub();
       cameraUnsubs.clear();
@@ -375,6 +395,7 @@ export function initWebsocket(httpServer, overrides = {}) {
           return reply({ ok: false, error: 'Unauthorized' });
         }
         logger.info(`[ws:esp32:report] socket=${socket.id.slice(0, 6)} ${who} device=${device.uniqueDeviceId}`);
+        if (isDevice) markDeviceOnline(device.deviceId);
         await deps.report(device, body);
         reply({ ok: true });
       } catch (err) {
