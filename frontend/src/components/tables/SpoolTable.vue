@@ -151,6 +151,25 @@
       <span v-else class="text-medium-emphasis">—</span>
     </template>
 
+    <template #item.nfcTagId="{ item }">
+      <div v-if="item.nfcTagId" class="d-flex align-center ga-2">
+        <v-tooltip :text="tagFormatInfo(item).hint" location="top">
+          <template #activator="{ props: tip }">
+            <v-chip
+              v-bind="tip"
+              size="x-small"
+              variant="tonal"
+              label
+              :color="tagFormatInfo(item).color"
+              :prepend-icon="tagFormatInfo(item).icon"
+            >{{ tagFormatInfo(item).label }}</v-chip>
+          </template>
+        </v-tooltip>
+        <span class="text-caption text-medium-emphasis font-monospace">{{ item.nfcTagId }}</span>
+      </div>
+      <span v-else class="text-medium-emphasis">—</span>
+    </template>
+
     <template #item.actions="{ item }">
       <v-tooltip
         v-if="item.status !== 'SPENT'"
@@ -294,6 +313,15 @@ function onOptions({ page, itemsPerPage, sortBy }) {
     sortBy: sort ? COLUMN_TO_SORT[sort.key] : null,
     sortOrder: sort?.order ?? null,
   });
+}
+
+const TAG_FORMATS = {
+  OPENPRINTTAG: { label: "OpenPrintTag", icon: "mdi-tag-text", color: "primary", hint: "Carries OpenPrintTag filament data" },
+  NFC: { label: "NFC", icon: "mdi-nfc-variant", color: undefined, hint: "Plain NFC tag, identified by its chip UID" },
+  UNKNOWN: { label: "NFC", icon: "mdi-help-circle-outline", color: undefined, hint: "Tag format not recorded — re-link or rescan the tag to detect it" },
+};
+function tagFormatInfo(spool) {
+  return TAG_FORMATS[spool.nfcTagFormat] ?? TAG_FORMATS.UNKNOWN;
 }
 
 function materialColor(str) {

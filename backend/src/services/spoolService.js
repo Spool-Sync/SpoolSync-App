@@ -2,7 +2,7 @@ import { PrismaClient } from '@prisma/client';
 import { getIO } from '../websocket/index.js';
 import { notifyConnectSync } from '../websocket/connectSyncHub.js';
 import { notifyCatalogChanged } from './connectServerService.js';
-import { resolveInstanceUuid, normalizeUuid } from '../utils/openPrintTagUuid.js';
+import { resolveInstanceUuid, resolveTagFormat, normalizeUuid, deriveInstanceUuid } from '../utils/openPrintTagUuid.js';
 import logger from '../middleware/logger.js';
 
 const prisma = new PrismaClient();
@@ -78,6 +78,7 @@ export async function create(data) {
       filamentTypeId,
       nfcTagId: spoolData.nfcTagId?.toLowerCase() || null,
       optInstanceUuid: resolveInstanceUuid(spoolData.optInstanceUuid, spoolData.nfcTagId),
+      nfcTagFormat: resolveTagFormat(spoolData.nfcTagFormat, spoolData.nfcTagId, spoolData.optInstanceUuid),
       currentWeight_g: spoolData.currentWeight_g ?? spoolData.initialWeight_g,
     },
     include: spoolInclude,
@@ -287,6 +288,18 @@ export async function backfillOptInstanceUuids() {
     }
   }
   if (filled) logger.info(`[spools] backfilled the OpenPrintTag instance_uuid of ${filled} spool(s)`);
+
+  // A tag whose instance_uuid is not the one derived from its UID carried its
+  // own, so it holds OpenPrintTag data. Others stay unknown until rescanned.
+  const unknown = await prisma.spool.findMany({
+    where: { nfcTagFormat: null, nfcTagId: { not: null }, optInstanceUuid: { not: null } },
+    select: { spoolId: true, nfcTagId: true, optInstanceUuid: true },
+  });
+  const optIds = unknown.filter((s) => s.optInstanceUuid !== deriveInstanceUuid(s.nfcTagId)).map((s) => s.spoolId);
+  if (optIds.length) {
+    await prisma.spool.updateMany({ where: { spoolId: { in: optIds } }, data: { nfcTagFormat: 'OPENPRINTTAG' } });
+    logger.info(`[spools] marked ${optIds.length} spool tag(s) as OpenPrintTag`);
+  }
   return filled;
 }
 
@@ -307,11 +320,21 @@ export async function update(spoolId, data) {
 
   if ('nfcTagId' in spoolData) spoolData.nfcTagId = spoolData.nfcTagId?.toLowerCase() || null;
   // A new tag replaces the instance_uuid; an explicit one falls back to the UID.
-  if ('optInstanceUuid' in spoolData || 'nfcTagId' in spoolData) {
-    const nfcTagId = 'nfcTagId' in spoolData
-      ? spoolData.nfcTagId
-      : (await prisma.spool.findUnique({ where: { spoolId }, select: { nfcTagId: true } }))?.nfcTagId;
-    spoolData.optInstanceUuid = resolveInstanceUuid(spoolData.optInstanceUuid, nfcTagId);
+  // The format follows the same rule, except that re-saving the same tag
+  // (the edit form sends nfcTagId back unchanged) keeps the recorded format.
+  if ('optInstanceUuid' in spoolData || 'nfcTagId' in spoolData || 'nfcTagFormat' in spoolData) {
+    const current = await prisma.spool.findUnique({ where: { spoolId }, select: { nfcTagId: true, optInstanceUuid: true, nfcTagFormat: true } });
+    const nfcTagId = 'nfcTagId' in spoolData ? spoolData.nfcTagId : current?.nfcTagId;
+    const sameTag = nfcTagId && nfcTagId === current?.nfcTagId;
+    const sentInstanceUuid = spoolData.optInstanceUuid; // as the client sent it
+    if ('optInstanceUuid' in spoolData || 'nfcTagId' in spoolData) {
+      spoolData.optInstanceUuid = sameTag && !normalizeUuid(spoolData.optInstanceUuid)
+        ? current.optInstanceUuid
+        : resolveInstanceUuid(spoolData.optInstanceUuid, nfcTagId);
+    }
+    spoolData.nfcTagFormat =
+      resolveTagFormat(spoolData.nfcTagFormat, nfcTagId, sentInstanceUuid)
+      ?? (sameTag ? current.nfcTagFormat : null);
   }
   // Unarchiving (archivedAt: null) clears the reason and the note with it.
   if ('archivedAt' in spoolData && !spoolData.archivedAt) {
@@ -567,12 +590,20 @@ export async function getUsageTrendByType(days = 30) {
   return Object.values(seriesMap);
 }
 
-export async function linkNfcTag(spoolId, nfcTagId, optInstanceUuid = null) {
+export async function linkNfcTag(spoolId, nfcTagId, optInstanceUuid = null, nfcTagFormat = null) {
+  const tag = nfcTagId?.toLowerCase() || null;
+  // Re-linking the same tag (e.g. after writing OpenPrintTag data onto it)
+  // keeps its instance_uuid and, unless told otherwise, its format.
+  const current = await prisma.spool.findUnique({ where: { spoolId }, select: { nfcTagId: true, optInstanceUuid: true, nfcTagFormat: true } });
+  const sameTag = tag && tag === current?.nfcTagId;
   const spool = await prisma.spool.update({
     where: { spoolId },
     data: {
-      nfcTagId: nfcTagId?.toLowerCase() || null,
-      optInstanceUuid: resolveInstanceUuid(optInstanceUuid, nfcTagId),
+      nfcTagId: tag,
+      optInstanceUuid: sameTag && !normalizeUuid(optInstanceUuid)
+        ? current.optInstanceUuid
+        : resolveInstanceUuid(optInstanceUuid, tag),
+      nfcTagFormat: resolveTagFormat(nfcTagFormat, tag, optInstanceUuid) ?? (sameTag ? current.nfcTagFormat : null),
     },
     include: spoolInclude,
   });

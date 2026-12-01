@@ -70,3 +70,18 @@ export function deriveInstanceUuid(nfcTagId) {
 export function resolveInstanceUuid(explicit, nfcTagId) {
   return normalizeUuid(explicit) ?? deriveInstanceUuid(nfcTagId);
 }
+
+export const NFC_TAG_FORMATS = ['OPENPRINTTAG', 'NFC'];
+
+/**
+ * The tag format to store with a spool's tag. A client that read the tag says
+ * which it is; a tag that carried its own instance_uuid is OpenPrintTag (only
+ * OpenPrintTag data holds one). Otherwise it is unknown (null).
+ */
+export function resolveTagFormat(explicit, nfcTagId, explicitInstanceUuid) {
+  if (!nfcTagId) return null;
+  const format = typeof explicit === 'string' ? explicit.toUpperCase() : null;
+  if (NFC_TAG_FORMATS.includes(format)) return format;
+  if (normalizeUuid(explicitInstanceUuid)) return 'OPENPRINTTAG';
+  return null;
+}

@@ -152,7 +152,7 @@ export async function findByOptInstanceUuid(req, res, next) {
 
 export async function linkNfcTag(req, res, next) {
   try {
-    const spool = await spoolService.linkNfcTag(req.params.spoolId, req.body.nfcTagId, req.body.optInstanceUuid);
+    const spool = await spoolService.linkNfcTag(req.params.spoolId, req.body.nfcTagId, req.body.optInstanceUuid, req.body.nfcTagFormat);
     res.json(spool);
   } catch (err) {
     next(err);

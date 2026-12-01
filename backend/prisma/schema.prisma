@@ -191,6 +191,8 @@ model Spool {
   // OpenPrintTag instance_uuid: the tag's own, else derived from nfcTagId.
   // Prusa printers and Prusa Connect identify a tagged spool by it.
   optInstanceUuid     String?     @unique
+  // OPENPRINTTAG | NFC (plain tag, UID only); null = no tag or not recorded.
+  nfcTagFormat        String?
   orderStatus         OrderStatus @default(IN_STOCK)
   status              SpoolStatus @default(ACTIVE)
   notes               String?

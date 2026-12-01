@@ -2147,6 +2147,10 @@ paths:
                   type: string
                   format: uuid
                   description: OpenPrintTag instance UUID. When omitted it is derived from the NFC tag UID.
+                nfcTagFormat:
+                  type: string
+                  enum: [OPENPRINTTAG, NFC]
+                  description: What the tag carries, as the client that read it saw. Omitted with an explicit `optInstanceUuid`, it is OPENPRINTTAG; re-linking the same tag keeps the recorded format.
       responses:
         '200':
           description: Updated spool.
@@ -6273,6 +6277,10 @@ components:
           type: [string, 'null']
           format: uuid
           description: OpenPrintTag instance UUID. Taken from the tag, or derived from the NFC tag ID.
+        nfcTagFormat:
+          type: [string, 'null']
+          enum: [OPENPRINTTAG, NFC, null]
+          description: OPENPRINTTAG when the tag holds OpenPrintTag data, NFC for a plain tag known only by its UID, null when no tag is linked or the format was not recorded.
         orderStatus:
           $ref: '#/components/schemas/OrderStatus'
         status:
@@ -6347,6 +6355,9 @@ components:
         optInstanceUuid:
           type: string
           format: uuid
+        nfcTagFormat:
+          type: string
+          enum: [OPENPRINTTAG, NFC]
         orderStatus:
           $ref: '#/components/schemas/OrderStatus'
         status:

@@ -10,6 +10,7 @@ import {
   normalizeUuid,
   resolveInstanceUuid,
   uidBytes,
+  resolveTagFormat,
 } from '../src/utils/openPrintTagUuid.js';
 
 const SPEC_UID = 'e0:04:01:08:66:2f:6f:bc';
@@ -46,4 +47,20 @@ test('an explicit instance_uuid wins over the derived one', () => {
   assert.equal(resolveInstanceUuid('not-a-uuid', SPEC_UID), SPEC_INSTANCE);
   assert.equal(resolveInstanceUuid(null, null), null);
   assert.equal(normalizeUuid(42), null);
+});
+
+
+test('resolveTagFormat: is null without a tag', () => {
+  assert.equal(resolveTagFormat('OPENPRINTTAG', null, null), null);
+});
+test('resolveTagFormat: takes the format the client read, in any case', () => {
+  assert.equal(resolveTagFormat('nfc', '04:a1:b2:c3:d4:e5:f6', null), 'NFC');
+  assert.equal(resolveTagFormat('OPENPRINTTAG', '04:a1:b2:c3:d4:e5:f6', null), 'OPENPRINTTAG');
+});
+test('resolveTagFormat: infers OpenPrintTag from an explicit instance_uuid', () => {
+  assert.equal(resolveTagFormat(undefined, '04:a1:b2:c3:d4:e5:f6', '2f0b4c3e-8d1a-4c5b-9e7f-1a2b3c4d5e6f'), 'OPENPRINTTAG');
+});
+test('resolveTagFormat: is unknown otherwise, and ignores bogus formats', () => {
+  assert.equal(resolveTagFormat(undefined, '04:a1:b2:c3:d4:e5:f6', null), null);
+  assert.equal(resolveTagFormat('MIFARE', '04:a1:b2:c3:d4:e5:f6', null), null);
 });

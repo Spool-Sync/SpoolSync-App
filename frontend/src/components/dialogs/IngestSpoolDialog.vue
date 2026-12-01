@@ -1082,6 +1082,11 @@ async function handleSubmit() {
     if (props.openPrintTagData?.instanceUuid && !useManualFlow.value) {
       payload.optInstanceUuid = props.openPrintTagData.instanceUuid;
     }
+    // A tag this browser scanned: we saw whether it held OpenPrintTag data.
+    // Typed-in or scale-reported tags leave it unknown.
+    if (payload.nfcTagId && props.initialNfcTagId && payload.nfcTagId === props.initialNfcTagId) {
+      payload.nfcTagFormat = props.openPrintTagData ? "OPENPRINTTAG" : "NFC";
+    }
     lastCreated.value = await spoolStore.createSpool(payload);
     emit('created', lastCreated.value);
 
