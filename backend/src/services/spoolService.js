@@ -180,7 +180,8 @@ export async function list({ locationId, printerId, orderStatus, search, materia
     brand:       [{ filamentType: { brand: orderByDir } }, { filamentType: { name: orderByDir } }],
     material:    [{ filamentType: { material: orderByDir } }],
     orderStatus: [{ orderStatus: orderByDir }],
-    nfcTagId:    [{ nfcTagId: { sort: orderByDir, nulls: 'last' } }],
+    // The NFC column shows the tag format, so sort by it; untagged spools last.
+    nfcTagId:    [{ nfcTagFormat: { sort: orderByDir, nulls: 'last' } }, { nfcTagId: { sort: orderByDir, nulls: 'last' } }],
   };
   const primaryOrder = prismaSort[sortBy] ?? prismaSort.createdAt;
   const groupPrimarySort =
