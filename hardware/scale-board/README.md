@@ -1,5 +1,13 @@
 # SpoolSync scale board
 
+> **Rev A+ in progress (2026-12-02):** the schematic now adds an on-board
+> ST25R3916B NFC reader (antenna board in [`../nfc-antenna`](../nfc-antenna) via J8),
+> two WS2812 LED outputs (ring on the antenna board, J10 external strip) and a
+> printer port (MCP251863 #2 + J9) for emulating the Prusa NFC board. ERC is clean.
+> **The PCB layout and the fab files below are still the previous revision**:
+> the new parts are not placed yet. Don't order from `fab/` until this note is gone.
+
+
 KiCad 10 project for the spool scale. It's built around an ESP32-S3-WROOM-1 with native USB-C for power, flashing and debug. It reads four load cells through 4× HX711, one per cell on channel A at gain 128. It drives the **Prusa OpenPrintTag NFC reader (FDM-M-NFC / "ANFC")** over CAN-FD.
 
 ## Status

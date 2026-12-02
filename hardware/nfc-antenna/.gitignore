@@ -1,0 +1,4 @@
+build/
+fab/gerbers/
+*.kicad_prl
+__pycache__/

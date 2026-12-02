@@ -3,8 +3,11 @@ sys.path.insert(0,os.path.dirname(__file__))
 from sexp import *
 LIB="/usr/share/kicad/symbols"
 _cache={}
+PROJECT_LIB=os.path.join(os.path.dirname(os.path.abspath(__file__)),"..","scale-board.kicad_sym")
 def lib(name):
-    if name not in _cache: _cache[name]=parse(open(f"{LIB}/{name}.kicad_sym").read())[0]
+    if name not in _cache:
+        path=PROJECT_LIB if name=="scale-board" else f"{LIB}/{name}.kicad_sym"
+        _cache[name]=parse(open(path).read())[0]
     return _cache[name]
 def raw_symbol(libname,sym):
     for s in find(lib(libname),'symbol'):
