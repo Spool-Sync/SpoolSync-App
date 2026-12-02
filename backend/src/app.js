@@ -19,7 +19,10 @@ const app = express();
 app.set('trust proxy', true);
 
 app.use(helmet());
-app.use(express.json());
+// The inventory import (a phone's standalone inventory) is larger than the
+// default 100 kB; its route parses its own body with a higher limit.
+const jsonBody = express.json();
+app.use((req, res, next) => (req.path === '/api/v1/inventory/import' ? next() : jsonBody(req, res, next)));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 // Some browser endpoints take the JWT as ?token=; keep it out of the request log.

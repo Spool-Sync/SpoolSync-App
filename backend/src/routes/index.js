@@ -18,6 +18,7 @@ import logRoutes from "./logs.js";
 import prusaConnectRoutes from "./prusaConnect.js";
 import slicerRoutes from "./slicer.js";
 import settingsRoutes from "./settings.js";
+import inventoryRoutes from "./inventory.js";
 
 const router = Router();
 
@@ -40,5 +41,6 @@ router.use("/logs", logRoutes);
 router.use("/prusa-connect", prusaConnectRoutes);
 router.use("/slicer", slicerRoutes);
 router.use("/settings", settingsRoutes);
+router.use("/inventory", inventoryRoutes);
 
 export default router;

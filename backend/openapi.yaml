@@ -2243,6 +2243,79 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  # ─── Inventory ───────────────────────────────────────────────────────────
+  /inventory/import:
+    post:
+      tags: [Spools]
+      operationId: importInventory
+      security:
+        - bearerAuth: []
+      summary: Merge an inventory kept elsewhere
+      description: |
+        Requires `spools:create`, `spools:edit`, `filament_types:create`, `filament_types:edit`,
+        `storage:create` and `storage:edit`. The mobile app's standalone mode uses it to move
+        the inventory it kept on the phone to this server.
+
+        Records the server already holds are not added twice. A filament type matches by its
+        OpenPrintTag material UUID, else its id, else brand + name + material + colour; a
+        storage location by id, else name; a zone by id, else name within its location; a spool
+        by id, else NFC tag, else OpenPrintTag instance UUID. For a record on both sides the one
+        with the later `updatedAt` wins. Weight readings are merged without duplicates (same id,
+        or same time and weight). The whole import is one transaction. A body may be up to 25 MB.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version]
+              properties:
+                version:
+                  type: integer
+                  enum: [1]
+                filamentTypes:
+                  type: array
+                  description: Every type a pushed spool names must be in this list.
+                  items:
+                    type: object
+                    additionalProperties: true
+                storageLocations:
+                  type: array
+                  description: Each location with a `zones` array.
+                  items:
+                    type: object
+                    additionalProperties: true
+                spools:
+                  type: array
+                  description: Each spool with `location` ({ storageLocationId, zoneId } or null) and `history` (weight readings).
+                  items:
+                    type: object
+                    additionalProperties: true
+      responses:
+        '200':
+          description: What the import did.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  filamentTypes: { $ref: '#/components/schemas/ImportCounts' }
+                  storageLocations: { $ref: '#/components/schemas/ImportCounts' }
+                  zones: { $ref: '#/components/schemas/ImportCounts' }
+                  spools: { $ref: '#/components/schemas/ImportCounts' }
+                  readingsAdded:
+                    type: integer
+                  warnings:
+                    type: array
+                    items:
+                      type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
   # ─── Printers ────────────────────────────────────────────────────────────
   /printers/{printerId}/camera:
     parameters:
@@ -6111,6 +6184,17 @@ components:
             $ref: '#/components/schemas/Error'
 
   schemas:
+    ImportCounts:
+      type: object
+      properties:
+        created:
+          type: integer
+        updated:
+          type: integer
+          description: Matched, and the pushed record was newer.
+        kept:
+          type: integer
+          description: Matched, and the server's record was as new or newer.
     Error:
       type: object
       description: Error body. The server adds `stack` outside production. Some legacy routes return `error` instead of `message`.
