@@ -16,7 +16,18 @@ SCH = os.path.join(ROOT, "scale-board.kicad_sch")
 PCB = os.path.join(ROOT, "scale-board.kicad_pcb")
 FPDIR = "/usr/share/kicad/footprints"
 
-W, H = 65.0, 65.0          # square; M4 holes in the corners          # board size (antenna of U3 overhangs the top edge)
+import design as _design
+R_B = _design.BOARD_R                 # Ø160 mm round board
+W = H = 2 * R_B                       # bounding square (origin top-left; centre at (R_B, R_B))
+# NFC1 coil around the spool-holder base, LED ring just outside it, copper-free disc
+COIL = dict(turns=3, r_out=29.0, w=0.8, s=0.5, feed_deg=4.0, r_pad=31.4, keepout_r=30.6)
+RING = dict(n=12, r=33.0, r_gnd=31.8, r_5v=34.3, gap_deg=14.0, r_feed=36.6)
+VOID_R = 35.6                       # no pours / planes inside this radius (around the holder centre)
+SLOT_W = 1.0                        # radial cut in every plane from the void to the edge (no shorted turn)
+SLOT_DEG = 165.0                    # between J7 (150°) and J10 (180°)
+# ESP32 module sits inside the circle; its antenna hangs over a notch cut from the top edge
+ESP_SHIFT = 7.3                     # module moved this far in from the edge (antenna end 1 mm inside)
+NOTCH_HW, NOTCH_V = 11.0, 7.0       # notch half-width and depth (to where the module's pads start)
 mm = pcbnew.FromMM
 
 # ── netlist ─────────────────────────────────────────────────────────────────
@@ -74,66 +85,172 @@ def place(fp, x, y, rot=0, anchor="c", box="crtyd"):
     fp.SetPosition(pcbnew.VECTOR2I(mm(x) - ax, mm(y) - ay))
 
 # ── floor plan ──────────────────────────────────────────────────────────────
-#  y=0  ┌──ESP32 antenna overhangs──┬── J7 I2C ──┬──── J6 NFC ────┐
-#       │  U3 ESP32-S3-WROOM-1      │  CAN-FD    │  NFC power     │
-#       │                           │  U8 + Y1   │  U9      USB-C ├ J1
-#       │  SW1 SW2  (buttons)       │  power: U2 F1 U1            │
-#       ├── HX711 ×4 (U4–U7) with their Q / R / C columns ────────┤
-#  y=H  └── J2 ─────── J3 ─────── J4 ─────── J5 (load cells) ─────┘
+#  y=0 ┌ESP32──┬J9 printer┬───USB-C J1───┬J6 Prusa NFC┬────────────┐
+#      │U3 btns│ CAN#2    │  power/3V3   │  CAN#1     │ NFC pwr sw │
+#      │       ╭────────── LED ring ──────────╮       │            │
+#  J7, │ slot ═│  ╭──── NFC1 coil ────╮       │◄feed  │ NFC reader1│
+#  J10 │       │  │  holder base Ø46  │       │       │  + ring buf│
+#      │       │  ╰───────────────────╯       │       │            │
+#      │       ╰──────────────────────────────╯       │            │
+#      │ CELL1 CELL2   NFC reader 2  J8     CELL3 CELL4             │
+#  y=H └──────────────────────────────────────────────────────────────┘
+HOLDER_C = (W / 2, H / 2)
+
+def place_reader(P, U, caps, Y, Ls, Rcs, ux, uy, horizontal=False):
+    """ST25R3916B block around U centred at (ux, uy).  caps in design.nfc_reader order.
+    Supplies left, crystal above, RX divider right, VDD_RF/TX/AM row under the chip;
+    RF rows (EMC L/C0, matching) below (vertical) or to the right (horizontal)."""
+    (c_io, c_vdd1, c_vdd2, c_tx1, c_tx2, c_d1, c_d2, c_a1, c_a2, c_rf1, c_rf2, c_am1, c_am2, c_agd1, c_agd2,
+     c_x1, c_x2, c_emc1, c_emc2, m11, m12, m13, m14, m21, m22, m23, m24, rx11, rx12, rx21, rx22) = caps
+    P(U, ux, uy, 0, "c")
+    for k, ref in enumerate([c_io, c_vdd1, c_vdd2, c_d1, c_d2, c_a1, c_a2]): P(ref, ux - 7.0, uy - 5.4 + 1.5 * k, 0, "tl")
+    P(Y, ux - 3.0, uy - 8.0, 0, "tl"); P(c_x1, ux + 1.2, uy - 8.0, 0, "tl"); P(c_x2, ux + 1.2, uy - 6.2, 0, "tl")
+    P(Rcs, *((ux - 7.0, uy + 5.6) if horizontal else (ux + 4.6, uy - 8.0)), 0, "tl")
+    for k, ref in enumerate([rx11, rx12, rx21, rx22, c_agd1, c_agd2]): P(ref, ux + 4.0, uy - 3.6 + 1.5 * k, 0, "tl")
+    x = ux - 3.6
+    for ref in [c_tx1, c_tx2, c_rf1, c_rf2, c_am1, c_am2]:
+        P(ref, x, uy + 5.6, 90, "tl"); x += 1.7
+    rows = [[Ls[0], c_emc1, m11, m12], [Ls[1], c_emc2, m21, m22], [m13, m14, m23, m24]]
+    for r, row in enumerate(rows):
+        x, y = (ux + 7.8, uy - 4.0 + 2.8 * r) if horizontal else (ux - 7.0, uy + 9.4 + 2.8 * r)
+        for ref in row:
+            P(ref, x, y, 0, "tl"); x += 3.6 if ref.startswith("L") else 3.2
+
 def floorplan(fps):
+    """Round board.  Edge blocks are laid out as if they sat on the TOP edge (connector at
+    the top, parts below it, u = lateral offset, v = depth from the edge) or the BOTTOM edge,
+    then the group is rotated about the centre to its angle in design.EDGE."""
+    import math
+    cx, cy = HOLDER_C
+    top0, bot0 = cy - R_B, cy + R_B
+    def T(ref, u, v, rot=0, anchor="tl", box="crtyd"): place(fps[ref], cx + u, top0 + v, rot, anchor, box)
+    def B(ref, u, v, rot=0, anchor="tl", box="crtyd"): place(fps[ref], cx + u, bot0 - v, rot, anchor, box)
+    def turn(refs, deg):
+        for r in refs:
+            fps[r].Rotate(pcbnew.VECTOR2I(mm(cx), mm(cy)), pcbnew.EDA_ANGLE(deg, pcbnew.DEGREES_T))
+    ang = lambda ref: _design.EDGE[ref][0]
+    # ── ESP32 at 90° (top): module antenna overhangs the edge
+    esp = [("U3", 9.8, 1.2, 0, "tl", "pads"), ("C5", 4.8, 10.4, 90), ("C6", 7.0, 10.4, 90), ("R8", 4.8, 14.6, 90),
+           ("D2", 7.0, 14.6, 90), ("TP1", 1.2, 18.8, 0), ("TP2", 1.2, 21.6, 0), ("TP3", 1.2, 24.4, 0),
+           ("R6", 4.8, 19.0, 90), ("C7", 6.6, 19.0, 90), ("R7", 4.8, 23.0, 90), ("SW1", 9.8, 22.0, 0), ("SW2", 18.4, 22.0, 0)]
+    for e in esp: T(e[0], e[1] - 19.2, e[2] + ESP_SHIFT, *e[3:])
+    # ── USB-C + protection + power mux + 3V3 at 60°
+    # (everything but J1 sits deeper than 10 mm so the edge LEDs either side stay clear)
+    usb = [("U1", -12.0, 10.2), ("R1", -6.6, 10.6), ("R2", -3.4, 10.6), ("R3", 0.2, 10.6), ("R4", 3.4, 10.6),
+           ("C2", 6.6, 10.6), ("C1", -11.6, 14.2), ("F1", -7.2, 13.8), ("U15", -2.4, 13.2), ("C114", 1.0, 13.2),
+           ("C115", 4.2, 13.2), ("R34", 7.4, 13.2), ("U2", -11.6, 16.8), ("C3", -6.6, 16.2), ("C4", -3.4, 16.2),
+           ("R35", 0.4, 16.0), ("R36", 3.6, 16.0), ("R37", 6.8, 16.0), ("R5", -6.6, 18.6), ("D1", -3.4, 18.6)]
+    T("J1", 0, -0.6, 180, "t")
+    for r, u, v in usb: T(r, u, v + 2.2)            # room for the USB-C label
+    turn(["J1"] + [u[0] for u in usb], ang("J1") - 90)
+    # ── Prusa NFC port + CAN#1 + its power switch at 30°
+    can1 = [("J6", 69.4, 0.4, 180), ("Y1", 72.2, 11.4, 90), ("C24", 71.8, 15.8, 0), ("C25", 71.8, 17.6, 0),
+            ("U8", 76.0, 11.6, 0), ("C26", 82.6, 11.4, 90), ("C29", 84.4, 11.4, 90), ("C27", 75.4, 18.6, 0),
+            ("C28", 80.0, 18.6, 0), ("R17", 71.8, 19.8, 0), ("R18", 75.4, 20.8, 0), ("JP1", 78.8, 20.8, 0),
+            ("D3", 83.6, 19.4, 0), ("U9", 87.6, 11.2, 0), ("R19", 92.0, 11.2, 90), ("R20", 93.7, 11.2, 90),
+            ("C30", 95.4, 11.2, 90), ("R21", 87.6, 15.0, 90), ("D4", 89.3, 15.0, 90), ("C31", 91.0, 15.0, 90)]
+    for r, x, y, rot in can1: T(r, x - 75.7, y + (0 if r == "J6" else 3.6), rot)   # room for pin labels
+    turn([c[0] for c in can1], ang("J6") - 90)
+    # ── printer port + CAN#2 at 120°
+    can2 = [("J9", 30.0, 0.4, 180), ("U11", 29.6, 11.6, 0), ("Y3", 36.6, 11.4, 90), ("C66", 40.6, 11.4, 0),
+            ("C67", 40.6, 13.2, 0), ("D5", 40.6, 15.4, 0), ("R29", 36.4, 16.0, 0), ("C68", 29.4, 18.6, 0),
+            ("C70", 35.4, 18.6, 0), ("C69", 29.4, 20.6, 0), ("C71", 35.4, 20.6, 0), ("R27", 29.4, 22.8, 0),
+            ("R28", 29.4, 24.8, 0), ("R30", 32.8, 22.8, 0), ("JP2", 36.6, 22.6, 0), ("JP3", 32.8, 24.8, 0)]
+    for r, x, y, rot in can2: T(r, x - 36.3, y + (0 if r == "J9" else 3.6), rot)
+    turn([c[0] for c in can2], ang("J9") - 90)
+    # ── I2C at 150°, external LED strip at 180°
+    T("J7", -5.5, 0.4, 180); T("R22", -1.8, 14.0, 90); T("R23", 0.0, 14.0, 90)
+    turn(["J7", "R22", "R23"], ang("J7") - 90)
+    T("J10", -4.5, 0.4, 180); T("U13", -2.2, 14.4); T("R26", 2.6, 14.6); T("C64", 6.4, 14.2, 90); T("C65", -6.4, 14.0, 90)
+    turn(["J10", "U13", "R26", "C64", "C65"], ang("J10") - 90)
+    # ── J8 (external coil) + NFC reader 2 at 210°
     P = lambda ref, *a, **k: place(fps[ref], *a, **k)
-    HOLE = 4.8                                   # M4 hole centre inset from each edge
-    # ── top band: hole | ESP32 (antenna overhangs) | J7 I2C | J6 NFC | hole
-    P("U3", 9.8, 1.2, 0, "tl", "pads")
-    P("J7", 29.6, 0.4, 180, "tl"); P("R22", 29.8, 9.4, 0, "tl"); P("R23", 33.6, 9.4, 0, "tl")
-    P("J6", 41.0, 0.4, 180, "tl")
-    # left column under H1: 3V3 bulk next to the module's 3V3 pin, status LED, test pads, reset RC
-    P("C5", 4.8, 10.4, 90, "tl"); P("C6", 7.0, 10.4, 90, "tl")
-    P("R8", 4.8, 14.6, 90, "tl"); P("D2", 7.0, 14.6, 90, "tl")
-    P("TP1", 1.2, 18.8, 0, "tl"); P("TP2", 1.2, 21.6, 0, "tl"); P("TP3", 1.2, 24.4, 0, "tl")
-    P("R6", 4.8, 19.0, 90, "tl"); P("C7", 6.6, 19.0, 90, "tl"); P("R7", 4.8, 23.0, 90, "tl")
-    # buttons under the module
-    P("SW1", 9.8, 22.0, 0, "tl"); P("SW2", 18.4, 22.0, 0, "tl")
-    # NFC power row under J6, CAN ESD at its right end
-    x = 40.6
-    for ref, rot, w in [("R21", 90, 1.7), ("D4", 90, 1.7), ("R19", 90, 1.8), ("U9", 0, 4.5),
-                        ("R20", 90, 1.7), ("C30", 90, 1.7), ("C31", 90, 1.7)]:
-        P(ref, x, 11.6, rot, "tl"); x += w
-    P("D3", 56.4, 11.5, 0, "tl")
-    # CAN-FD controller + crystal (below J7), termination toward the NFC side
-    P("Y1", 30.6, 18.4, 90, "tl"); P("C24", 30.4, 23.4, 0, "tl"); P("C25", 30.4, 25.2, 0, "tl")
-    P("U8", 35.6, 17.8, 0, "tl")
-    # decoupling above (VDD pin 26) and below (VIO 14 / VCC 13) the QFN; right side kept free for CAN pins
-    P("C26", 37.2, 15.6, 0, "tl")
-    P("C27", 34.4, 24.4, 0, "tl"); P("C28", 34.4, 26.2, 0, "tl"); P("C29", 40.6, 24.4, 0, "tl")   # gap under pins 10-12 for escape vias
-    P("R17", 30.4, 27.0, 0, "tl")
-    P("JP1", 48.6, 18.2, 0, "tl"); P("R18", 52.0, 18.4, 0, "tl")
-    # USB-C on the right edge + input protection; 3V3 regulator to its left
-    P("J1", W + 0.6, 31.0, 90, "r")
-    P("U1", 51.0, 26.6, 0, "tl")
-    P("R1", 42.0, 28.6, 0, "tl"); P("R2", 42.0, 30.4, 0, "tl")
-    P("R3", 45.2, 28.6, 0, "tl"); P("R4", 45.2, 30.4, 0, "tl")
-    P("C2", 42.0, 32.4, 0, "tl"); P("C1", 45.2, 32.4, 0, "tl"); P("F1", 49.6, 32.8, 0, "tl")
-    P("U2", 32.6, 29.6, 0, "tl"); P("C3", 37.0, 29.6, 90, "tl"); P("C4", 38.8, 29.6, 90, "tl")
-    P("R5", 28.0, 29.6, 0, "tl"); P("D1", 28.0, 31.4, 0, "tl")
-    # ── load-cell channels along the bottom edge (HX711 inputs face the connector)
-    n_ch, cw, gap = 4, 11.0, 0.6
-    x0 = (W - (n_ch * cw + (n_ch - 1) * gap)) / 2
+    T("J8", -6.5, 0.4, 180)
+    caps2 = [f"C{k}" for k in range(32, 63)]
+    place_reader(P, "U10", caps2, "Y2", ("L1", "L2"), "R24", cx - 10.0, top0 + 20.0, horizontal=True)
+    r2 = ["J8", "U10", "Y2", "L1", "L2", "R24"] + caps2
+    turn(r2, ang("J8") - 90)
+    # ── NFC reader 1 at 0°, next to the coil feed; ring data buffer under it
+    caps1 = [f"C{k}" for k in range(72, 103)]
+    place_reader(P, "U14", caps1, "Y4", ("L3", "L4"), "R31", cx + 46.0, cy - 7.6)
+    for ref, a in (("R32", COIL["feed_deg"]), ("R33", -COIL["feed_deg"])):
+        P(ref, cx + 36.0 * math.cos(math.radians(a)), cy - 36.0 * math.sin(math.radians(a)), 0, "c")
+    P("U12", cx + 38.0, cy + 12.6, 0, "tl"); P("R25", cx + 42.8, cy + 13.0, 0, "tl"); P("C63", cx + 46.4, cy + 12.6, 90, "tl")
+    # ── load-cell channels, laid out on the bottom edge then turned to their angles
+    cw = 11.0
     for n in range(1, 5):
-        xl = x0 + (n - 1) * (cw + gap)
         U, Q, J = f"U{3 + n}", f"Q{n}", f"J{1 + n}"
-        P(J, xl, H + 0.4, 0, "bl")
-        P(U, xl + cw / 2, H - 15.2, 90, "c")    # pins 1-8 (INA±) face the connector
-        x = xl + 0.2
+        refs = [J, U, Q, f"R{7 + 2*n}", f"R{8 + 2*n}", f"C{4 + 4*n}", f"C{5 + 4*n}", f"C{6 + 4*n}", f"C{7 + 4*n}"]
+        B(J, -cw / 2, -0.4, 0, "bl")
+        B(U, 0, 15.2, 90, "c")                          # pins 1-8 (INA±) face the connector
+        x = -cw / 2 + 0.2
         for ref, rot, w in [(Q, 0, 4.0), (f"R{7 + 2*n}", 90, 1.6), (f"R{8 + 2*n}", 90, 1.6), (f"C{4 + 4*n}", 90, 2.0)]:
-            P(ref, x, H - 22.8, rot, "tl"); x += w
-        x = xl + 1.0
+            B(ref, x, 22.8, rot); x += w
+        x = -cw / 2 + 1.0
         for ref in [f"C{5 + 4*n}", f"C{6 + 4*n}", f"C{7 + 4*n}"]:
-            P(ref, x, H - 11.0, 0, "tl"); x += 3.1
-    # ── M4 holes in the four corners
-    for ref, (hx, hy) in zip(["H1", "H2", "H3", "H4"],
-                             [(HOLE, HOLE), (W - HOLE, HOLE), (HOLE, H - HOLE), (W - HOLE, H - HOLE)]):
-        P(ref, hx, hy, 0, "c")
+            B(ref, x, 11.0); x += 3.1
+        turn(refs, ang(J) - 270)
+    # ── M4 mounting holes inside the edge ring
+    for ref, a in zip(["H1", "H2", "H3", "H4"], MOUNT_DEG):
+        P(ref, cx + MOUNT_R * math.cos(math.radians(a)), cy - MOUNT_R * math.sin(math.radians(a)), 0, "c")
+    # ── spool holder + coil at the centre, LED rings
+    for ref in ("H5", "AE1"):
+        fps[ref].SetOrientationDegrees(0); fps[ref].SetPosition(pcbnew.VECTOR2I(mm(cx), mm(cy)))
+    place_ring(fps)
+    place_outer_ring(fps)
+
+MOUNT_R, MOUNT_DEG = 68.5, (41.25, 138.75, 243.75, 333.75)   # half-way between edge-ring LEDs
+
+def place_outer_ring(fps):
+    """Edge ring at design.OUTER angles, r = OUTER_RING_R: same rule as the inner ring
+    (rotation = angle − 90°), 100 nF radially just inboard of each LED."""
+    import math
+    cx, cy = HOLDER_C
+    pol = lambda r, d: (cx + r * math.cos(math.radians(d)), cy - r * math.sin(math.radians(d)))
+    for k, a in enumerate(_design.OUTER):
+        place(fps[f"D{7 + _design.N_RING + k}"], *pol(_design.OUTER_RING_R, a), (a - 90) % 360, "c", "pads")
+        place(fps[f"C{200 + k}"], *pol(_design.OUTER_RING_R - 3.4, a), (a - 180) % 360, "c", "pads")
+
+def ring_angles():
+    """LED angles (screen degrees, 0 = right, counter-clockwise positive), evenly over the
+    ring with the gap (coil + LED feeds) centred on 0°."""
+    g, n = RING["gap_deg"], RING["n"]
+    return [g + (360 - 2 * g) * k / (n - 1) for k in range(n)]
+
+def place_ring(fps):
+    """Inner WS2812B-2020 ring at r = RING.r.  Rotation = angle − 90°: the footprint's top
+    (DOUT, VDD) faces outward and DOUT faces the next LED counter-clockwise, so every LED
+    sits square to the circle.  100 nF caps radial (pad 1 = +5V outward) between neighbours."""
+    import math
+    cx, cy = HOLDER_C
+    pol = lambda r, d: (cx + r * math.cos(math.radians(d)), cy - r * math.sin(math.radians(d)))
+    angs = ring_angles()
+    for k, a in enumerate(angs):
+        place(fps[f"D{7 + k}"], *pol(RING["r"], a), (a - 90) % 360, "c", "pads")
+        if k + 1 < len(angs):
+            m = (a + angs[k + 1]) / 2
+            place(fps[f"C{103 + k}"], *pol(RING["r"], m), (m - 180) % 360, "c", "pads")
+
+def add_void(board):
+    """Copper-free disc around the coil + LED ring, and a radial cut in every plane from the
+    disc to the board edge so no plane forms a closed turn around the coil."""
+    import math
+    cx, cy = HOLDER_C
+    def rule(pts, tracks):
+        z = pcbnew.ZONE(board)
+        z.SetIsRuleArea(True)
+        z.SetDoNotAllowZoneFills(True); z.SetDoNotAllowTracks(not tracks); z.SetDoNotAllowVias(not tracks)
+        z.SetDoNotAllowPads(False); z.SetDoNotAllowFootprints(False)
+        ls = pcbnew.LSET()
+        for l in (pcbnew.F_Cu, pcbnew.In1_Cu, pcbnew.In2_Cu, pcbnew.B_Cu): ls.AddLayer(l)
+        z.SetLayerSet(ls)
+        o = z.Outline(); o.NewOutline()
+        for x, y in pts: o.Append(mm(x), mm(y))
+        board.Add(z)
+    rule([(cx + VOID_R * math.cos(2 * math.pi * k / 96), cy + VOID_R * math.sin(2 * math.pi * k / 96)) for k in range(96)], True)
+    t = math.radians(SLOT_DEG); ux, uy = math.cos(t), -math.sin(t); nx, ny = -uy, ux
+    r0, r1, hw = VOID_R - 0.5, R_B + 0.5, SLOT_W / 2
+    rule([(cx + ux * r + nx * w, cy + uy * r + ny * w) for r, w in ((r0, -hw), (r1, -hw), (r1, hw), (r0, hw))], True)
 
 UNPLACED = set()
 
@@ -160,19 +277,81 @@ def make_local_footprints():
                 dr[1] = MIN_DRILL
                 if sz and float(sz[1]) < MIN_PAD: sz[1] = MIN_PAD; sz[2] = MIN_PAD
     open(os.path.join(LOCAL_LIB_DIR, name + ".kicad_mod"), "w").write(dump(src) + "\n")
+    # Prusa CORE One spool holder: base outline + keep-out courtyard, 4 M3 holes with a copper
+    # keep-out under the screw heads, and slots for the two locating keys
+    import math
+    def ring(cx, cy, r, n=24):
+        return " ".join(f"(xy {cx + r * math.cos(a * 2 * math.pi / n):.3f} {cy + r * math.sin(a * 2 * math.pi / n):.3f})" for a in range(n))
+    holes = [(sx * 13.0, sy * 13.0) for sx in (-1, 1) for sy in (-1, 1)]
+    body = ['(footprint "SpoolHolder_CoreOne" (version 20241229) (generator "scale-board") (layer "F.Cu")',
+            '(descr "Prusa CORE One spool holder (printables 1167816 spool-holder-r1): Ø46.4 base, 4x M3 on 26 mm square, 2 key slots. No parts under the base.")',
+            '(attr exclude_from_pos_files exclude_from_bom)',
+            '(property "Reference" "H5" (at 0 -24.6 0) (layer "F.Fab") (effects (font (size 1 1) (thickness 0.15))))',
+            '(property "Value" "CORE One spool holder" (at 0 0 0) (layer "F.Fab") (effects (font (size 1 1) (thickness 0.15))))',
+            '(fp_circle (center 0 0) (end 23.2 0) (stroke (width 0.15) (type solid)) (fill no) (layer "F.SilkS"))',
+            '(fp_circle (center 0 0) (end 23.7 0) (stroke (width 0.05) (type solid)) (fill no) (layer "F.CrtYd"))',
+            '(fp_circle (center 0 0) (end 23.2 0) (stroke (width 0.1) (type solid)) (fill no) (layer "F.Fab"))']
+    for x, y in holes:
+        body.append(f'(pad "" np_thru_hole circle (at {x} {y}) (size 3.2 3.2) (drill 3.2) (layers "*.Cu" "*.Mask"))')
+        body.append('(zone (net 0) (net_name "") (layers "F.Cu" "In1.Cu" "In2.Cu" "B.Cu") (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25)'
+                    ' (keepout (tracks not_allowed) (vias not_allowed) (pads allowed) (copperpour not_allowed) (footprints allowed))'
+                    f' (fill (thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon (pts {ring(x, y, 3.2)})))')
+        body.append(f'(fp_circle (center {x} {y}) (end {x + 2.95} {y}) (stroke (width 0.15) (type solid)) (fill no) (layer "F.SilkS"))')
+    for y in (-13.7, 13.7):
+        body.append(f'(pad "" np_thru_hole oval (at 0 {y}) (size 8 3) (drill oval 8 3) (layers "*.Cu" "*.Mask"))')
+    open(os.path.join(LOCAL_LIB_DIR, "SpoolHolder_CoreOne.kicad_mod"), "w").write("\n".join(body) + "\n)\n")
+    # NFC1 coil around the holder base: 3-turn spiral on F.Cu, inner end returns on B.Cu.
+    # Net-tie footprint (pads 1/2 joined by its own copper), with a keep-out disc so the
+    # router stays off the winding.
+    c = COIL
+    pitch = c["w"] + c["s"]
+    r0 = c["r_out"] - c["w"] / 2                     # centreline of the outer turn
+    a0, a1 = math.radians(c["feed_deg"]), -math.radians(c["feed_deg"])
+    sweep = c["turns"] * 2 * math.pi - (a0 - a1)     # start at +feed, end at -feed
+    pts, steps = [], 360
+    for k in range(steps + 1):
+        t = sweep * k / steps
+        r = r0 - pitch * t / (2 * math.pi)
+        pts.append((r * math.cos(a0 - t), -r * math.sin(a0 - t)))
+    r_end = r0 - pitch * sweep / (2 * math.pi)
+    fx = lambda r, ang: (r * math.cos(ang), -r * math.sin(ang))
+    p1, p2, pin = fx(c["r_pad"], a0), fx(c["r_pad"], a1), pts[-1]
+    line = lambda a, b, layer: (f'(fp_line (start {a[0]:.4f} {a[1]:.4f}) (end {b[0]:.4f} {b[1]:.4f}) '
+                                f'(stroke (width {c["w"]}) (type solid)) (layer "{layer}"))')
+    body = ['(footprint "NFC_Coil_Holder" (version 20241229) (generator "scale-board") (layer "F.Cu")',
+            f'(descr "13.56 MHz loop: {c["turns"]} turns, r_out {c["r_out"]} mm, {c["w"]}/{c["s"]} mm, around the CORE One holder base")',
+            '(attr exclude_from_pos_files exclude_from_bom)',
+            '(net_tie_pad_groups "1,2")',
+            '(property "Reference" "AE1" (at 0 25.5 0) (layer "F.Fab") (effects (font (size 1 1) (thickness 0.15))))',
+            '(property "Value" "NFC coil" (at 0 27 0) (layer "F.Fab") (effects (font (size 1 1) (thickness 0.15))))']
+    body += [line(pts[k], pts[k + 1], "F.Cu") for k in range(steps)]
+    body.append(line(fx(r0, a0), p1, "F.Cu"))                                   # outer start → pad 1
+    body.append(line(pin, p2, "B.Cu"))                                          # inner end → pad 2 (under the turns)
+    body.append(f'(pad "1" smd circle (at {p1[0]:.4f} {p1[1]:.4f}) (size 1.2 1.2) (layers "F.Cu" "F.Mask"))')
+    body.append(f'(pad "2" thru_hole circle (at {pin[0]:.4f} {pin[1]:.4f}) (size 0.9 0.9) (drill 0.4) (layers "*.Cu"))')
+    body.append(f'(pad "2" thru_hole circle (at {p2[0]:.4f} {p2[1]:.4f}) (size 1.2 1.2) (drill 0.5) (layers "*.Cu" "*.Mask"))')
+    body.append('(zone (net 0) (net_name "") (layers "F.Cu" "In1.Cu" "In2.Cu" "B.Cu") (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25)'
+                ' (keepout (tracks not_allowed) (vias not_allowed) (pads allowed) (copperpour not_allowed) (footprints allowed))'
+                f' (fill (thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon (pts {ring(0, 0, c["keepout_r"], 72)})))')
+    open(os.path.join(LOCAL_LIB_DIR, "NFC_Coil_Holder.kicad_mod"), "w").write("\n".join(body) + "\n)\n")
+    for old in ("SpoolHolder_M3", "SpoolHolder_Key"):
+        f = os.path.join(LOCAL_LIB_DIR, old + ".kicad_mod")
+        if os.path.exists(f): os.remove(f)
 
 NETCLASSES = {
     # name: (track, clearance, via_dia, via_drill, patterns)
     # 0.4 mm outer 1 oz ≈ 1.2 A at +10 °C; worst-case board draw is ~0.9 A
-    "Power":  (0.40, 0.20, 0.8, 0.4, ["+5V", "VBUS", "/V_NFC", "GND"]),
+    "Power":  (0.40, 0.20, 0.8, 0.4, ["+5V", "VBUS", "/V_NFC", "/V_PRINTER*", "GND"]),
     # 3V3 peaks ~0.5 A (ESP32 TX); 0.3 mm ≈ 1 A and fits the 0.5 mm-pitch QFN pins
-    "Supply3V3": (0.30, 0.15, 0.6, 0.3, ["+3V3"]),
+    "Supply3V3": (0.30, 0.15, 0.6, 0.3, ["+3V3", "/NFC?_VDD_*", "/NFC?_AGD"]),
+    # NFC antenna drive: ~140 mA rms per side at 13.56 MHz
+    "RF":     (0.30, 0.20, 0.6, 0.3, ["/NFC?_RFO*", "/NFC?_EMC*", "/NFC?_ANT*", "/NFC?_COIL*"]),
     "Analog": (0.30, 0.15, 0.6, 0.3, ["/AVDD*", "/CELL*"]),
-    "CAN":    (0.30, 0.15, 0.6, 0.3, ["/CANH", "/CANL"]),
+    "CAN":    (0.30, 0.15, 0.6, 0.3, ["/CANH", "/CANL", "/CAN2H", "/CAN2L"]),
     "USB":    (0.30, 0.15, 0.6, 0.3, ["/USB_DP", "/USB_DN"]),
 }
-# Stack-up: F.Cu signal | In1.Cu solid GND plane | In2.Cu signal + power traces | B.Cu signal + GND pour
-PLANES = {pcbnew.In1_Cu: "GND"}
+# Stack-up: F.Cu signal | In1.Cu solid GND plane | In2.Cu solid +5V plane | B.Cu signal + GND pour
+PLANES = {pcbnew.In1_Cu: "GND", pcbnew.In2_Cu: "+5V"}
 
 def setup_rules(board):
     ds = board.GetDesignSettings()
@@ -229,8 +408,10 @@ def add_zone(board, layer, netname, inset=0.0, priority=0, solid=False):
     z.SetAssignedPriority(priority)
     o = z.Outline()
     o.NewOutline()
-    for x, y in [(inset, inset), (W - inset, inset), (W - inset, H - inset), (inset, H - inset)]:
-        o.Append(mm(x), mm(y))
+    import math
+    for k in range(180):
+        t = 2 * math.pi * k / 180
+        o.Append(mm(R_B + (R_B - inset) * math.cos(t)), mm(R_B + (R_B - inset) * math.sin(t)))
     z.SetMinThickness(mm(0.2))
     z.SetLocalClearance(mm(0.25))
     z.SetPadConnection(pcbnew.ZONE_CONNECTION_FULL if solid else pcbnew.ZONE_CONNECTION_THERMAL)
@@ -265,13 +446,21 @@ def main():
         fps[ref] = fp
     floorplan(fps)
     # board outline
-    r = pcbnew.PCB_SHAPE(board, pcbnew.SHAPE_T_RECTANGLE)
-    r.SetStart(pcbnew.VECTOR2I(0, 0)); r.SetEnd(pcbnew.VECTOR2I(mm(W), mm(H)))
+    # circle with a notch under the ESP32 antenna at the top
+    import math
+    t0 = math.asin(NOTCH_HW / R_B)
+    pts = [(R_B + R_B * math.sin(t), R_B - R_B * math.cos(t)) for t in
+           [t0 + (2 * math.pi - 2 * t0) * k / 359 for k in range(360)]]
+    pts += [(R_B - NOTCH_HW, NOTCH_V), (R_B + NOTCH_HW, NOTCH_V)]
+    r = pcbnew.PCB_SHAPE(board, pcbnew.SHAPE_T_POLY)
+    r.SetPolyPoints([pcbnew.VECTOR2I(mm(x), mm(y)) for x, y in pts])
+    r.SetFilled(False)
     r.SetLayer(pcbnew.Edge_Cuts); r.SetWidth(mm(0.1))
     board.Add(r)
     setup_rules(board)
     for layer, net in PLANES.items():
         add_zone(board, layer, net)
+    add_void(board)
     pcbnew.SaveBoard(PCB, board)
     write_project(PCB.replace(".kicad_pcb", ".kicad_pro"))
     print(f"wrote {os.path.relpath(PCB)}  {W} x {H} mm, {len(fps)} footprints")

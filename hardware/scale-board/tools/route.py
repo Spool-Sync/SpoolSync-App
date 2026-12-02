@@ -18,10 +18,10 @@ PCB = os.path.join(ROOT, "scale-board.kicad_pcb")
 WORK = os.path.join(ROOT, "build")
 JAR = os.path.expanduser("~/.local/share/freerouting/freerouting-2.5.0.jar")
 
-PLANE_NETS = ("GND",)
+PLANE_NETS = ("GND", "+5V")
 # Fine-pitch pins the router can't escape on its own: give them a stub + via too.
 # MCP251863: RXCAN(1)->RXD(11) and TXCAN(28)->TXD(20) cross the package; MISO(24).
-ESCAPE_PADS = {("U8", "1"), ("U8", "11"), ("U8", "20"), ("U8", "24"), ("U8", "28")}
+ESCAPE_PADS = {(u, n) for u in ("U8", "U11") for n in ("1", "11", "20", "24", "28")}
 ESCAPE_W = 0.2
 VIA_D, VIA_DRILL, STUB_W, CLR = 0.6, 0.3, 0.3, 0.2
 
@@ -39,6 +39,12 @@ def fanout(board):
         bb = p.GetBoundingBox()
         return (pcbnew.ToMM(bb.GetLeft()), pcbnew.ToMM(bb.GetTop()), pcbnew.ToMM(bb.GetRight()), pcbnew.ToMM(bb.GetBottom()))
     boxes = [(pad_box(p), p.GetNetname(), p) for p in pads]
+    # copper keep-outs (spool-holder screw heads): block them for every net
+    for z in list(board.Zones()) + [z for fp in board.GetFootprints() for z in fp.Zones()]:
+        if z.GetIsRuleArea():
+            bb = z.GetBoundingBox()
+            boxes.append(((pcbnew.ToMM(bb.GetLeft()), pcbnew.ToMM(bb.GetTop()),
+                           pcbnew.ToMM(bb.GetRight()), pcbnew.ToMM(bb.GetBottom())), "<keepout>", z))
     vias = []
     stubs = []              # (x1, y1, x2, y2, net)
     def seg_clear(x1, y1, x2, y2, net, own, stub_w=STUB_W):
@@ -125,11 +131,13 @@ def main():
     if os.path.exists(ses): os.remove(ses)
     cmd = ["java", "-jar", JAR, "-de", dsn, "-do", ses, "-mp", str(args.passes), "--gui.enabled=false"] + (["-us", args.strategy] if args.strategy else [])
     print("running:", " ".join(cmd))
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    # stream Freerouting's output to build/freerouting.log (tail -f it to watch progress)
     log = os.path.join(WORK, "freerouting.log")
-    open(log, "w").write(r.stdout + r.stderr)
+    with open(log, "w") as lf:
+        subprocess.run(cmd, stdout=lf, stderr=subprocess.STDOUT)
+    print(f"freerouting log: {os.path.relpath(log)}", flush=True)
     if not os.path.exists(ses):
-        print((r.stdout + r.stderr)[-3000:])
+        print(open(log).read()[-3000:])
         raise SystemExit("Freerouting produced no session file")
     if not pcbnew.ImportSpecctraSES(board, ses):
         raise SystemExit("SES import failed")

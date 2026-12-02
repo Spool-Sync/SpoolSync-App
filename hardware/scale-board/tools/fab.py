@@ -22,8 +22,8 @@ FAB = os.path.join(ROOT, "fab")
 GERB = os.path.join(FAB, "gerbers")
 LAYERS = ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu", "F.Mask", "B.Mask", "F.Paste", "B.Paste",
           "F.Silkscreen", "B.Silkscreen", "Edge.Cuts"]
-NOT_ASSEMBLED = ("H", "TP", "JP")          # holes, test pads, PCB solder jumper
-THT = {"J2", "J3", "J4", "J5", "J7"}       # JST-PH through-hole connectors
+NOT_ASSEMBLED = ("H", "TP", "JP", "AE")    # holes, test pads, PCB solder jumpers, etched NFC coil
+THT = {"J2", "J3", "J4", "J5", "J7", "J8", "J10"}   # JST-PH through-hole connectors
 
 def run(*cmd):
     r = subprocess.run(cmd, capture_output=True, text=True)
@@ -79,7 +79,7 @@ def bom():
         for i, ((value, fp, mpn), refs) in enumerate(sorted(groups.items(), key=lambda kv: refkey(min(kv[1], key=refkey))), 1):
             refs.sort(key=refkey)
             mfr, part = (mpn.split(" ", 1) if mpn and mpn.split(" ", 1)[0] in
-                         ("Espressif", "Microchip", "TI", "STMicro", "onsemi", "Avia", "Molex", "JST", "HRO",
+                         ("Espressif", "Microchip", "TI", "STMicro", "onsemi", "Avia", "Molex", "JST", "HRO", "Coilcraft",
                           "XKB", "Littelfuse") else ("", mpn))
             note = ""
             if "(" in part:                              # "TLV75733PDBVR (1 A LDO)" -> part + note

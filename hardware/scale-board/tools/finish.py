@@ -16,7 +16,7 @@ import gen_pcb
 PCB = gen_pcb.PCB
 mm, V = pcbnew.FromMM, pcbnew.VECTOR2I
 KEEP_ON_SILK = ("U", "SW")                      # connectors get plain-language labels instead
-FAB_ONLY = {"U8", "U3", "U9"}                         # crowded by neighbours; module is unmistakable anyway
+FAB_ONLY = {"U8", "U3", "U9", "U11", "U12", "U13"}                        # crowded by neighbours; module is unmistakable anyway
 TEXT_H, TEXT_T = 0.8, 0.12
 
 def text(board, s, x, y, size=1.0, rot=0, layer=pcbnew.F_SilkS, bold=False, width=None):
@@ -56,6 +56,9 @@ def block_models():
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     m["SW_Push_1P1T_XKB_TS-1187A"] = [(x0, y0, x1, y1, 0, 1.3, BLACK), (x0, y0, x1, y1, 1.3, 1.5, SILVER),
                                       (cx - 1.2, cy - 1.2, cx + 1.2, cy + 1.2, 1.5, 2.5, DARK)]
+    # WS2812B-2020: 2 × 2 × 0.84 mm white body with a clear lens
+    m["LED_WS2812B-2020_PLCC4_2.0x2.0mm"] = [(-1, -1, 1, 1, 0, 0.6, (0.93, 0.93, 0.90)),
+                                             (-0.75, -0.75, 0.75, 0.75, 0.6, 0.84, (0.97, 0.97, 0.85))]
     return m
 
 def write_wrl(path, boxes):
@@ -88,7 +91,11 @@ PIN_LABELS = {
     "J4": ["E+", "E-", "S-", "S+"], "J5": ["E+", "E-", "S-", "S+"],
     "J6": ["-", "+", "G", "5V"],         # CAN-, CAN+, GND, +5V (Prusa PUB pin order)
     "J7": ["3V3", "GND", "SDA", "SCL"],
+    "J8": ["A1", "A2", "G", "DI", "5V"],  # antenna board: RF pair, GND, LED data, +5V
+    "J9": ["-", "+", "G", "5V"],         # printer PUB port (same pinout as J6)
+    "J10": ["5V", "DI", "G"],            # external WS2812 strip
 }
+CONN_NAMES = {"J6": "NFC", "J7": "I2C", "J8": "ANT", "J9": "PRINTER", "J10": "LED"}
 EDGE_INSET = 0.2
 
 def outline_connector(board, fp):
@@ -138,7 +145,20 @@ def pin_labels(board, fp, labels, box, name=None):
     """One small label per pin, just inboard of the connector (visible once the
     housing is fitted); optional connector name at the start of the row."""
     pads = sorted([p for p in fp.Pads() if p.GetNumber().isdigit()], key=lambda p: int(p.GetNumber()))
-    H = gen_pcb.H
+    W, H = gen_pcb.W, gen_pcb.H
+    xs = [pcbnew.ToMM(p.GetPosition().x) for p in pads]
+    if max(xs) - min(xs) < 0.1:                       # vertical row: connector on the left/right edge
+        left = xs[0] < W / 2
+        far = max if left else min
+        pad_edge = far(pcbnew.ToMM(p.GetBoundingBox().GetRight() if left else p.GetBoundingBox().GetLeft()) for p in pads)
+        inner = far(box[2] if left else box[0], pad_edge)
+        x = inner + (1.3 if left else -1.3)
+        for p, lab in zip(pads, labels):
+            text(board, lab, x, pcbnew.ToMM(p.GetPosition().y), 0.8, width=0.6)
+        if name:
+            ys = [pcbnew.ToMM(p.GetPosition().y) for p in pads]
+            text(board, name, x, min(ys) - 2.0, 0.8, width=0.7, bold=True)
+        return
     top_edge = pcbnew.ToMM(pads[0].GetPosition().y) < H / 2
     pad_far = max if top_edge else min
     pad_edge = pad_far(pcbnew.ToMM(p.GetBoundingBox().GetBottom() if top_edge else p.GetBoundingBox().GetTop()) for p in pads)
@@ -154,40 +174,74 @@ def fp_center_bottom(fp):
     b = fp.GetCourtyard(pcbnew.F_CrtYd).BBox()
     return pcbnew.ToMM(b.GetCenter().x), pcbnew.ToMM(b.GetTop()), pcbnew.ToMM(b.GetBottom())
 
-def main():
-    # start from the routed, unlabelled board route.py left in build/ (re-runnable)
-    import shutil
-    shutil.copy(os.path.join(gen_pcb.ROOT, "build", "routed.kicad_pcb"), PCB)
-    board = pcbnew.LoadBoard(PCB)
+# ── round-board labels ──────────────────────────────────────────────────────
+# Edge connectors: (name, per-pin labels, inward offset of the pin labels, of the name).
+CONNECTORS = {
+    "J1":  ("USB-C", None, 0, 2.6),
+    "J2":  ("CELL 1", ["E+", "E-", "S-", "S+"], 2.4, 19.4), "J3": ("CELL 2", ["E+", "E-", "S-", "S+"], 2.4, 19.4),
+    "J4":  ("CELL 3", ["E+", "E-", "S-", "S+"], 2.4, 19.4), "J5": ("CELL 4", ["E+", "E-", "S-", "S+"], 2.4, 19.4),
+    "J6":  ("PRUSA NFC", ["-", "+", "G", "5V"], 2.0, 3.8),         # CAN-, CAN+, GND, +5V
+    "J9":  ("PRINTER", ["-", "+", "G", "5V"], 2.0, 3.8),
+    "J7":  ("I2C", ["3V3", "GND", "SDA", "SCL"], 2.4, 4.4),
+    "J8":  ("EXT ANTENNA", ["A1", "A2", "GND", "LED", "5V"], 2.4, 4.4),
+    "J10": ("LED STRIP", ["5V", "DATA", "GND"], 2.4, 4.4),
+}
+def upright(a):
+    """Text rotation for a label sitting at board angle a (deg): tangential, never upside down."""
+    a %= 360
+    return a + 90 if 180 < a < 360 else a - 90
+
+def label_board(board):
+    import math, design
+    cx, cy = gen_pcb.HOLDER_C
     for fp in board.GetFootprints():
         ref = fp.GetReference()
         fp.Value().SetVisible(False)
         r = fp.Reference()
         r.SetTextSize(V(mm(TEXT_H), mm(TEXT_H))); r.SetTextThickness(mm(TEXT_T))
-        if ref in FAB_ONLY or ref.startswith("H") or ref.startswith("TP") or not ref.startswith(KEEP_ON_SILK):
+        if ref in FAB_ONLY or not ref.startswith(("U",)) or ref.startswith("U3"):
             r.SetLayer(pcbnew.F_Fab)
-    W, H = gen_pcb.W, gen_pcb.H
-    # connectors (not USB): outline inside the board edge + per-pin labels
-    for ref, labels in PIN_LABELS.items():
-        fp = board.FindFootprintByReference(ref)
-        box = outline_connector(board, fp)
-        pin_labels(board, fp, labels, box, {"J6": "NFC", "J7": "I2C"}.get(ref))
-    # I2C pull-ups sit right under the J7 pin labels: drop their silk marks
-    for ref in ("R22", "R23"):
-        for g in board.FindFootprintByReference(ref).GraphicalItems():
-            if g.GetLayer() == pcbnew.F_SilkS and g.GetClass() not in ("PCB_TEXT", "PCB_FIELD"):
-                g.SetLayer(pcbnew.F_Fab)
-    # load-cell names: above each channel column, in the free strip
-    for n in range(1, 5):
-        cx, top, bot = fp_center_bottom(board.FindFootprintByReference(f"J{n + 1}"))
-        text(board, f"CELL {n}", cx, H - 24.1, 1.0, bold=True)
     assign_models(board)
-    for ref, label in [("SW1", "RST"), ("SW2", "BOOT")]:
-        cx, top, bot = fp_center_bottom(board.FindFootprintByReference(ref))
-        text(board, label, cx, bot + 0.8, 0.8)
-    # free band between the middle section and the load-cell channels
-    text(board, "SpoolSync scale  rev A", W / 2, H - 29.4, 1.2, bold=True)
-    text(board, "ESP32-S3 / 4x HX711 / CAN-FD (Prusa PUB6)", W / 2, H - 27.6, 0.8)
+    pos = lambda p: (pcbnew.ToMM(p.GetPosition().x), pcbnew.ToMM(p.GetPosition().y))
+    for ref, (name, pins, d_pin, d_name) in CONNECTORS.items():
+        fp = board.FindFootprintByReference(ref)
+        a = design.EDGE[ref][0]
+        ix, iy = -math.cos(math.radians(a)), math.sin(math.radians(a))          # toward the centre
+        pads = sorted([p for p in fp.Pads() if p.GetNumber().isdigit()], key=lambda p: int(p.GetNumber()))
+        if ref == "J1": pads = [p for p in fp.Pads()]
+        mx = sum(pos(p)[0] for p in pads) / len(pads); my = sum(pos(p)[1] for p in pads) / len(pads)
+        rot = upright(a)
+        if pins:
+            for p, lab in zip(pads, pins):
+                x, y = pos(p)
+                text(board, lab, x + ix * d_pin, y + iy * d_pin, 0.7, rot=rot, width=0.55)
+        text(board, name, mx + ix * d_name, my + iy * d_name, 1.0, rot=rot, bold=True)
+    def near(ref, dx, dy, s, size=0.8):
+        fp = board.FindFootprintByReference(ref); c = fp.GetPosition()
+        text(board, s, pcbnew.ToMM(c.x) + dx, pcbnew.ToMM(c.y) + dy, size)
+    # buttons, LEDs and test pads of the ESP32 block (not rotated)
+    for ref, label in (("SW1", "RESET"), ("SW2", "BOOT")):
+        b = board.FindFootprintByReference(ref).GetCourtyard(pcbnew.F_CrtYd).BBox()
+        text(board, label, pcbnew.ToMM(b.GetCenter().x), pcbnew.ToMM(b.GetBottom()) + 0.9, 0.9, bold=True)
+    for ref, label in (("TP1", "TX"), ("TP2", "RX"), ("TP3", "GND")):
+        near(ref, -2.6, 0, label, 0.7)
+    # jumpers + power LED (labels follow their block's angle)
+    for ref, label, a in (("JP1", "TERM", 30), ("JP2", "TERM", 120), ("JP3", "PRN 5V", 120), ("D1", "PWR", 60)):
+        fp = board.FindFootprintByReference(ref); c = fp.GetPosition()
+        ix, iy = -math.cos(math.radians(a)), math.sin(math.radians(a))
+        text(board, label, pcbnew.ToMM(c.x) + ix * 2.0, pcbnew.ToMM(c.y) + iy * 2.0, 0.7, rot=upright(a), width=0.55)
+    # title, between the coil and the load-cell channels
+    text(board, "SpoolSync scale  rev A", cx, cy + 43.0, 1.6, bold=True)
+    text(board, "ESP32-S3  /  4x HX711  /  2x ST25R3916B NFC  /  2x CAN-FD", cx, cy + 45.6, 0.9)
+
+def main():
+    """Label the routed board (build/routed.kicad_pcb → scale-board.kicad_pcb).
+    --placement: label the current, unrouted board in place (for preview renders)."""
+    import shutil
+    if "--placement" not in sys.argv:
+        shutil.copy(os.path.join(gen_pcb.ROOT, "build", "routed.kicad_pcb"), PCB)
+    board = pcbnew.LoadBoard(PCB)
+    label_board(board)
     pcbnew.SaveBoard(PCB, board)
     print("silkscreen finished")
 

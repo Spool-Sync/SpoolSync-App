@@ -55,10 +55,24 @@ R("R4", "1k", "CC2", "CC2_SENSE", b)
 part("U1", "Power_Protection:USBLC6-2SC6", "USBLC6-2SC6", "Package_TO_SOT_SMD:SOT-23-6",
      {"1": "USB_DN", "6": "USB_DN", "3": "USB_DP", "4": "USB_DP", "5": "VBUS", "2": "GND"},
      mpn="STMicro USBLC6-2SC6", block=b)
-part("F1", "Device:Polyfuse", "1.5A hold", "Fuse:Fuse_1206_3216Metric",
-     {"1": "VBUS", "2": "+5V"}, mpn="Littelfuse 1206L150THYR (or equiv. 1206 PTC 1.5 A hold, 6 V)", block=b)
+part("F1", "Device:Polyfuse", "2A hold", "Fuse:Fuse_1206_3216Metric",
+     {"1": "VBUS", "2": "VBUS_F"}, mpn="Littelfuse 1206L200SLYR (or equiv. 1206 PTC 2 A hold, 6 V)", block=b)
 C("C1", "10u", "+5V", "GND", b, C0805)
 C("C2", "100n", "+5V", "GND", b)
+# Power path: USB first, printer 5 V (J9, via JP3) as fallback.  The TPS2116 blocks reverse
+# current on BOTH inputs, so USB never back-feeds the printer port and the printer never
+# back-feeds the USB source.  Priority mode: MODE = VIN1, PR1 = VIN1/4 → USB selected while
+# VBUS > 4.0 V.  ST (open drain) tells the firmware which input is active.  2.5 A max.
+part("U15", "Power_Management:TPS2116DRL", "TPS2116DRL", "Package_TO_SOT_SMD:SOT-583-8",
+     {"3": "VBUS_F", "5": "VBUS_F", "4": "PWR_PR1", "6": "V_PRINTER_JP",
+      "2": "+5V", "7": "+5V", "1": "GND", "8": "PWR_SRC"},
+     mpn="TI TPS2116DRLR (2.5 A power mux, reverse blocking)", block=b)
+R("R34", "30k", "VBUS_F", "PWR_PR1", b)
+R("R35", "10k", "PWR_PR1", "GND", b)
+R("R36", "10k", "+3V3", "PWR_SRC", b)          # ST high = USB, low = printer
+R("R37", "100k", "V_PRINTER_JP", "GND", b)     # keeps VIN2 defined while JP3 is open
+C("C114", "1u", "VBUS_F", "GND", b)
+C("C115", "1u", "V_PRINTER_JP", "GND", b)
 
 b = block("3.3 V regulator")
 part("U2", "Regulator_Linear:TLV75733PDBV", "TLV75733PDBV", "Package_TO_SOT_SMD:SOT-23-5",
@@ -88,15 +102,18 @@ part("U3", "RF_Module:ESP32-S3-WROOM-1", "ESP32-S3-WROOM-1-N8", "scale-board:ESP
       "12": "I2C_SDA",                    # IO8
       "11": "I2C_SCL",                    # IO18
       "25": "LED_STATUS",                 # IO48
-      "23": "NFC_CS",                     # IO21  ST25R3916B BSS
-      "31": "NFC_IRQ",                    # IO38
+      "23": "NFC2_CS",                    # IO21  NFC reader 2 (external coil) BSS
+      "31": "NFC2_IRQ",                   # IO38
+      "28": "NFC1_CS",                    # IO35  NFC reader 1 (on-board coil) BSS
+      "29": "NFC1_IRQ",                   # IO36
       "32": "CAN2_CS",                    # IO39  printer-port CAN controller
       "33": "CAN2_INT",                   # IO40
       "34": "CAN2_STBY",                  # IO41
-      "35": "LED_RING",                   # IO42  WS2812 ring (antenna board)
+      "35": "LED_RING",                   # IO42  WS2812 ring (on-board, then antenna board)
       "24": "LED_EXT",                    # IO47  external WS2812 strip
+      "30": "PWR_SRC",                    # IO37  power source (U15 ST: high = USB)
       "37": "TXD0", "36": "RXD0"},
-     mpn="Espressif ESP32-S3-WROOM-1-N8 (no PSRAM; N8R8 also fits — IO35-37 unused)", block=b)
+     mpn="Espressif ESP32-S3-WROOM-1-N8 (no PSRAM; N8R2 also fits. NOT N8R8/N16R8: octal PSRAM takes IO35-37)", block=b)
 C("C5", "22u", "+3V3", "GND", b, C0805)
 C("C6", "100n", "+3V3", "GND", b)
 R("R6", "10k", "+3V3", "ESP_EN", b)
@@ -196,66 +213,130 @@ part("J6", "Connector_Generic_MountingPin:Conn_01x04_MountingPin", "NFC",
      {"1": "CANL", "2": "CANH", "3": "GND", "4": "V_NFC", "MP": "GND"},
      mpn="Molex 502585-0470 (mates Prusa cable 502578-0400)", block=b)
 
-# ─────────────────────── On-board NFC reader (ST25R3916B) ────────────────────
+# ───────────────────── NFC readers (2× ST25R3916B) ───────────────────────────
 # Same reader family as the Prusa NFC board (ST25R3919B is pin-compatible here:
 # pins 17-19 are left open).  SPI shares the MCP251863 bus (mode 1 vs mode 0,
 # set per device in firmware).  VDD = VDD_TX = 5 V → 5 V supply mode (more RF
-# power); VDD_IO = 3.3 V.  Differential antenna on a separate antenna board via J8.
-# Matching values are computed starting points for the antenna in
-# hardware/nfc-antenna (44 mm 4-turn coil ≈1.4 µH + 10 cm lead, Q≈23 with 2×2.2 Ω damping,
-# target ≈15 Ω per side) —
-# each matching cap has a second "trim" cap in parallel for tuning.
-b = block("NFC reader — ST25R3916B (ISO 15693 / OpenPrintTag), antenna on J8")
+# power); VDD_IO = 3.3 V.
+#   NFC1: coil etched on this board around the spool-holder base (AE1).
+#   NFC2: external coil on J8 (e.g. hardware/nfc-antenna on a ≤10 cm lead).
+# Matching values are computed starting points (target ≈15 Ω per side); each
+# matching cap has a second "trim" cap in parallel for tuning on the first boards.
 C0G = lambda v: f"0603 {v} C0G/NP0 50V"
-part("U10", "scale-board:ST25R3916B", "ST25R3916B-AQWT",
-     "Package_DFN_QFN:UFQFPN-32-1EP_5x5mm_P0.5mm_EP3.5x3.5mm",
-     {"1": "+3V3",                 # VDD_IO
-      "8": "+5V", "10": "+5V",     # VDD, VDD_TX (must share the supply)
-      "3": "NFC_VDD_D", "7": "NFC_VDD_A", "24": "NFC_AGD",
-      "9": "NFC_VDD_RF", "14": "NFC_VDD_RF",   # VDD_DR fed from the VDD_RF regulator (Fig. 2)
-      "11": "NFC_VDD_AM",
-      "4": "NFC_XTO", "5": "NFC_XTI",
-      "13": "NFC_RFO1", "15": "NFC_RFO2", "22": "NFC_RFI1", "23": "NFC_RFI2",
-      "6": "GND", "12": "GND", "16": "GND", "21": "GND", "26": "GND", "33": "GND",
-      "20": "GND",                 # I2C_EN low = SPI
-      "27": "NFC_IRQ", "29": "NFC_CS", "30": "SPI_SCK", "31": "SPI_MOSI", "32": "SPI_MISO"},
-     mpn="STMicro ST25R3916B-AQWT (ST25R3919B-AQWT also fits)", block=b)
-R("R24", "10k", "+3V3", "NFC_CS", b)          # keep the reader deselected while the ESP32 boots
-C("C32", "100n", "+3V3", "GND", b)           # VDD_IO
-C("C33", "2.2u", "+5V", "GND", b); C("C34", "10n", "+5V", "GND", b)        # VDD
-C("C35", "2.2u", "+5V", "GND", b); C("C36", "10n", "+5V", "GND", b)        # VDD_TX
-C("C37", "2.2u", "NFC_VDD_D", "GND", b); C("C38", "10n", "NFC_VDD_D", "GND", b)
-C("C39", "2.2u", "NFC_VDD_A", "GND", b); C("C40", "10n", "NFC_VDD_A", "GND", b)
-C("C41", "2.2u", "NFC_VDD_RF", "GND", b); C("C42", "10n", "NFC_VDD_RF", "GND", b)
-C("C43", "2.2u", "NFC_VDD_AM", "GND", b); C("C44", "22n", "NFC_VDD_AM", "GND", b)  # 22 nF for AWS AM
-C("C45", "1u", "NFC_AGD", "GND", b); C("C46", "10n", "NFC_AGD", "GND", b)
-part("Y2", "Device:Crystal_GND24", "27.12MHz", "Crystal:Crystal_SMD_3225-4Pin_3.2x2.5mm",
-     {"1": "NFC_XTI", "3": "NFC_XTO", "2": "GND", "4": "GND"},
-     mpn="27.12 MHz 3225 crystal, CL 8 pF, ±20 ppm (e.g. YXC X322527MOB4SI)", block=b)
-C("C47", "10p", "NFC_XTI", "GND", b, mpn=C0G("10pF")); C("C48", "10p", "NFC_XTO", "GND", b, mpn=C0G("10pF"))
-# EMC low-pass (L0/C0, fc ≈ 17 MHz)
-for s, L, c0 in (("1", "L1", "C49"), ("2", "L2", "C50")):
-    part(L, "Device:L", "470nH", "Inductor_SMD:L_0805_2012Metric", {"1": f"NFC_RFO{s}", "2": f"NFC_EMC{s}"},
-         mpn="0805 470nH wirewound, Q>=30 @13.56MHz, Isat>=0.5A (e.g. Coilcraft 0805CS-471XJL)", block=b)
-    C(c0, "180p", f"NFC_EMC{s}", "GND", b, mpn=C0G("180pF"))
-# Matching: series C1 (27p + 3.3p trim), parallel C2 (120p + 27p trim) per side
-for s, (c1, c1t, c2, c2t) in (("1", ("C51", "C52", "C53", "C54")), ("2", ("C55", "C56", "C57", "C58"))):
-    C(c1, "27p", f"NFC_EMC{s}", f"NFC_ANT{s}", b, mpn=C0G("27pF"))
-    C(c1t, "3.3p", f"NFC_EMC{s}", f"NFC_ANT{s}", b, mpn=C0G("3.3pF") + " (tuning trim)")
-    C(c2, "120p", f"NFC_ANT{s}", "GND", b, mpn=C0G("120pF"))
-    C(c2t, "27p", f"NFC_ANT{s}", "GND", b, mpn=C0G("27pF") + " (tuning trim)")
-# Receiver input divider (≈2 Vpp on RFI, max 3 Vpp)
-for s, (cs, cg) in (("1", ("C59", "C60")), ("2", ("C61", "C62"))):
-    C(cs, "10p", f"NFC_EMC{s}", f"NFC_RFI{s}", b, mpn=C0G("10pF"))
-    C(cg, "68p", f"NFC_RFI{s}", "GND", b, mpn=C0G("68pF"))
-# Antenna board link: RF pair + supply/data for the LED ring inside the coil
+
+def nfc_reader(tag, U, Y, Ls, Rcs, caps, cs, irq, match, b):
+    """caps: 31 refs — VDD_IO, VDD×2, VDD_TX×2, VDD_D×2, VDD_A×2, VDD_RF×2, VDD_AM×2, AGD×2,
+    XTAL×2, EMC C0 ×2, side-1 match (C1, C1 trim, C2, C2 trim), side-2 match, RX divider ×2 ×2."""
+    n = lambda x: f"{tag}_{x}"
+    c = iter(caps)
+    part(U, "scale-board:ST25R3916B", "ST25R3916B-AQWT",
+         "Package_DFN_QFN:UFQFPN-32-1EP_5x5mm_P0.5mm_EP3.5x3.5mm",
+         {"1": "+3V3",                 # VDD_IO
+          "8": "+5V", "10": "+5V",     # VDD, VDD_TX (must share the supply)
+          "3": n("VDD_D"), "7": n("VDD_A"), "24": n("AGD"),
+          "9": n("VDD_RF"), "14": n("VDD_RF"),   # VDD_DR fed from the VDD_RF regulator (DS Fig. 2)
+          "11": n("VDD_AM"),
+          "4": n("XTO"), "5": n("XTI"),
+          "13": n("RFO1"), "15": n("RFO2"), "22": n("RFI1"), "23": n("RFI2"),
+          "6": "GND", "12": "GND", "16": "GND", "21": "GND", "26": "GND", "33": "GND",
+          "20": "GND",                 # I2C_EN low = SPI
+          "27": irq, "29": cs, "30": "SPI_SCK", "31": "SPI_MOSI", "32": "SPI_MISO"},
+         mpn="STMicro ST25R3916B-AQWT (ST25R3919B-AQWT also fits)", block=b)
+    R(Rcs, "10k", "+3V3", cs, b)                  # keep the reader deselected while the ESP32 boots
+    C(next(c), "100n", "+3V3", "GND", b)          # VDD_IO
+    for net, big, small in (("+5V", "2.2u", "10n"), ("+5V", "2.2u", "10n"), (n("VDD_D"), "2.2u", "10n"),
+                            (n("VDD_A"), "2.2u", "10n"), (n("VDD_RF"), "2.2u", "10n"),
+                            (n("VDD_AM"), "2.2u", "22n"),          # 22 nF for AWS AM
+                            (n("AGD"), "1u", "10n")):
+        C(next(c), big, net, "GND", b); C(next(c), small, net, "GND", b)
+    part(Y, "Device:Crystal_GND24", "27.12MHz", "Crystal:Crystal_SMD_3225-4Pin_3.2x2.5mm",
+         {"1": n("XTI"), "3": n("XTO"), "2": "GND", "4": "GND"},
+         mpn="27.12 MHz 3225 crystal, CL 8 pF, ±20 ppm (e.g. YXC X322527MOB4SI)", block=b)
+    C(next(c), "10p", n("XTI"), "GND", b, mpn=C0G("10pF")); C(next(c), "10p", n("XTO"), "GND", b, mpn=C0G("10pF"))
+    # EMC low-pass (L0 470 nH / C0 180 pF, fc ≈ 17 MHz)
+    c0s = [next(c), next(c)]
+    for s, L, c0 in (("1", Ls[0], c0s[0]), ("2", Ls[1], c0s[1])):
+        part(L, "Device:L", "470nH", "Inductor_SMD:L_0805_2012Metric", {"1": n(f"RFO{s}"), "2": n(f"EMC{s}")},
+             mpn="0805 470nH wirewound, Q>=30 @13.56MHz, Isat>=0.5A (e.g. Coilcraft 0805CS-471XJL)", block=b)
+        C(c0, "180p", n(f"EMC{s}"), "GND", b, mpn=C0G("180pF"))
+    c1, c1t, c2, c2t = match
+    for s in ("1", "2"):
+        C(next(c), c1, n(f"EMC{s}"), n(f"ANT{s}"), b, mpn=C0G(c1 + "F"))
+        C(next(c), c1t, n(f"EMC{s}"), n(f"ANT{s}"), b, mpn=C0G(c1t + "F") + " (tuning trim)")
+        C(next(c), c2, n(f"ANT{s}"), "GND", b, mpn=C0G(c2 + "F"))
+        C(next(c), c2t, n(f"ANT{s}"), "GND", b, mpn=C0G(c2t + "F") + " (tuning trim)")
+    # receiver input divider (≈2 Vpp on RFI, max 3 Vpp)
+    for s in ("1", "2"):
+        C(next(c), "10p", n(f"EMC{s}"), n(f"RFI{s}"), b, mpn=C0G("10pF"))
+        C(next(c), "68p", n(f"RFI{s}"), "GND", b, mpn=C0G("68pF"))
+
+# NFC1 — on-board coil: 3 turns, Ø58 mm outer, 0.8/0.5 mm, ≈1.14 µH; R32/R33 1.5 Ω damping → Q ≈ 24
+b = block("NFC reader 1 — ST25R3916B, coil etched around the spool-holder base (AE1)")
+nfc_reader("NFC1", "U14", "Y4", ("L3", "L4"), "R31", [f"C{k}" for k in range(72, 103)],
+           "NFC1_CS", "NFC1_IRQ", ("33p", "2.2p", "180p", "22p"), b)
+R("R32", "1.5", "NFC1_ANT1", "NFC1_COIL1", b, mpn="0805 1.5R 1%")
+R("R33", "1.5", "NFC1_ANT2", "NFC1_COIL2", b, mpn="0805 1.5R 1%")
+for r in ("R32", "R33"):
+    next(p for p in parts if p["ref"] == r)["fp"] = "Resistor_SMD:R_0805_2012Metric"
+part("AE1", "Device:Antenna_Loop", "NFC coil 1.14uH", "scale-board:NFC_Coil_Holder",
+     {"1": "NFC1_COIL1", "2": "NFC1_COIL2"}, mpn="PCB copper (not a part)", block=b)
+
+# NFC2 — external coil on J8 (hardware/nfc-antenna: 44 mm 4-turn ≈1.4 µH + 10 cm lead, Q≈23)
+b = block("NFC reader 2 — ST25R3916B, external coil on J8 (antenna board)")
+nfc_reader("NFC2", "U10", "Y2", ("L1", "L2"), "R24", [f"C{k}" for k in range(32, 63)],
+           "NFC2_CS", "NFC2_IRQ", ("27p", "3.3p", "120p", "27p"), b)
+# Antenna board link: RF pair + supply/data for its LED ring (chained after the on-board ring)
 part("J8", "Connector_Generic:Conn_01x05", "ANT",
      "Connector_JST:JST_PH_S5B-PH-K_1x05_P2.00mm_Horizontal",
-     {"1": "NFC_ANT1", "2": "NFC_ANT2", "3": "GND", "4": "LED_RING_DIN", "5": "+5V"},
+     {"1": "NFC2_ANT1", "2": "NFC2_ANT2", "3": "GND", "4": "LED_RING_OUT", "5": "+5V"},
      mpn="JST S5B-PH-K-S", block=b)
 
+# ─────────────────────────── Round board geometry ────────────────────────────
+# Ø160 mm disc.  Edge blocks sit on angles (degrees, 0 = right, counter-clockwise)
+# that are multiples of 7.5° — the pitch of the outer LED ring (≈10 mm at r = 76.6).
+BOARD_R = 80.0
+OUTER_RING_R, OUTER_STEP = 76.6, 7.5
+EDGE = {  # ref: (angle, half-width along the edge in mm)
+    "U3": (90.0, 18.5), "J1": (60.0, 5.4),  "J6": (30.0, 6.3),     # U3: antenna keep-out is ±24 mm wide
+    "J9": (120.0, 6.3), "J7": (150.0, 5.5), "J10": (180.0, 4.5), "J8": (210.0, 6.5),
+    "J2": (232.5, 5.5), "J3": (255.0, 5.5), "J4": (277.5, 5.5), "J5": (300.0, 5.5),
+}
+def outer_ring_angles():
+    import math
+    out = []
+    for k in range(int(360 / OUTER_STEP)):
+        a = k * OUTER_STEP
+        if a == 0: continue                                    # leave 0° clear (inner-ring/coil feed side)
+        if any(abs((a - ea + 180) % 360 - 180) * math.pi / 180 * OUTER_RING_R < hw + 2.0 for ea, hw in EDGE.values()):
+            continue
+        out.append(a)
+    return out
+
+# ───────────────── On-board LED ring (around the NFC1 coil) ──────────────────
+# 12× WS2812B-2020 on OPEN +5V/GND arcs (a closed ring around the coil would be a
+# shorted turn).  Chain: U12 buffer → D7 … D18 (inner ring) → edge ring → J8 pin 4 (antenna board).
+N_RING = 12
+b = block("LED ring — 12× WS2812B-2020 around the NFC1 coil")
+for k in range(N_RING):
+    part(f"D{7 + k}", "LED:WS2812B-2020", "WS2812B-2020", "LED_SMD:LED_WS2812B-2020_PLCC4_2.0x2.0mm",
+         {"3": "LED_RING_DIN" if k == 0 else f"LED_RING_{k}",
+          "1": f"LED_RING_{k + 1}", "2": "GND", "4": "+5V"}, mpn="Worldsemi WS2812B-2020", block=b)
+    if k < N_RING - 1:
+        C(f"C{103 + k}", "100n", "+5V", "GND", b)
+
+# Outer edge ring, continuing the same chain counter-clockwise from 7.5°, then out to J8 pin 4.
+OUTER = outer_ring_angles()
+N_OUTER = len(OUTER)
+b = block(f"LED edge ring — {N_OUTER}× WS2812B-2020 around the board edge (between the connectors)")
+for k in range(N_OUTER):
+    i = N_RING + k
+    part(f"D{7 + i}", "LED:WS2812B-2020", "WS2812B-2020", "LED_SMD:LED_WS2812B-2020_PLCC4_2.0x2.0mm",
+         {"3": f"LED_RING_{i}", "1": f"LED_RING_{i + 1}" if k < N_OUTER - 1 else "LED_RING_OUT",
+          "2": "GND", "4": "+5V"}, mpn="Worldsemi WS2812B-2020", block=b)
+    C(f"C{200 + k}", "100n", "+5V", "GND", b)
+
 # ───────────────────── Addressable LEDs (WS2812 / SK6812) ────────────────────
-b = block("Addressable LED outputs — 3.3 V → 5 V data buffers (ring on antenna board, external strip)")
+b = block("Addressable LED outputs — 3.3 V → 5 V data buffers (LED ring, external strip)")
 for U, R_, src, dst, out in (("U12", "R25", "LED_RING", "LED_RING_DIN", "ring"),
                             ("U13", "R26", "LED_EXT", "LED_EXT_DIN", "external")):
     part(U, "74xGxx:74AHCT1G125", "74AHCT1G125", "Package_TO_SOT_SMD:SOT-23-5",
@@ -295,12 +376,10 @@ part("JP2", "Jumper:SolderJumper_2_Open", "TERM2",
      mpn="PCB solder jumper, open (printer side is normally terminated by the end node; bridge if we are the end)", block=b)
 part("D5", "Power_Protection:NUP2105L", "NUP2105L", "Package_TO_SOT_SMD:SOT-23",
      {"1": "CAN2H", "2": "CAN2L", "3": "GND"}, mpn="onsemi NUP2105LT1G (CAN ESD)", block=b)
-# Optional: run the scale from the printer's 5 V (no USB) — bridge JP3
+# Optional: run the scale from the printer's 5 V (no USB) — bridge JP3 (feeds U15 VIN2)
 part("JP3", "Jumper:SolderJumper_2_Open", "PRN5V",
      "Jumper:SolderJumper-2_P1.3mm_Open_RoundedPad1.0x1.5mm",
      {"1": "V_PRINTER", "2": "V_PRINTER_JP"}, mpn="PCB solder jumper, open (bridge to power the board from the printer)", block=b)
-part("D6", "Device:D_Schottky", "B5819W", "Diode_SMD:D_SOD-123",
-     {"2": "V_PRINTER_JP", "1": "+5V"}, mpn="B5819W (SOD-123 Schottky 1 A 40 V)", block=b)
 part("J9", "Connector_Generic_MountingPin:Conn_01x04_MountingPin", "PRINTER",
      "Connector_Molex:Molex_CLIK-Mate_502585-0470_1x04-1MP_P1.50mm_Horizontal",
      {"1": "CAN2L", "2": "CAN2H", "3": "GND", "4": "V_PRINTER", "MP": "GND"},
@@ -316,9 +395,13 @@ R("R23", "4.7k", "+3V3", "I2C_SCL", b)
 b = block("Mechanical")
 for i in range(1, 5):
     part(f"H{i}", "Mechanical:MountingHole", "M4", "MountingHole:MountingHole_4.3mm_M4", {}, block=b)
+# Prusa CORE One spool holder (printables 1167816, spool-holder-r1): Ø46.4 base with
+# 4× Ø2.7 holes on a 26 mm square (M3 thread-forming screws) and two 7.5×2.4 locating keys
+# at ±13.7 mm.  One footprint: holes + key slots + a Ø47.4 courtyard (no parts under the base).
+part("H5", "Mechanical:MountingHole", "CORE One spool holder", "scale-board:SpoolHolder_CoreOne", {}, block=b)
 
 POWER_NETS = {"GND": "power:GND", "+5V": "power:+5V", "+3V3": "power:+3V3", "VBUS": "power:VBUS"}
-PWR_FLAG_NETS = ["GND", "+5V", "VBUS", "V_PRINTER", "AVDD1", "AVDD2", "AVDD3", "AVDD4"]  # nets driven only by passive pins
+PWR_FLAG_NETS = ["GND", "VBUS", "VBUS_F", "V_PRINTER", "V_PRINTER_JP", "AVDD1", "AVDD2", "AVDD3", "AVDD4"]  # nets driven only by passive pins
 
 # Corrections to KiCad library symbols, applied to the copy embedded in the schematic.
 # MCP251863 pin 20 (TXD) is an INPUT per datasheet DS20006624B Table 1-1; the KiCad 10
