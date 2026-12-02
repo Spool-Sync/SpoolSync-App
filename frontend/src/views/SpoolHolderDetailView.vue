@@ -81,33 +81,17 @@
           </v-card-title>
           <v-card-text class="text-center">
             <div v-if="holder.hasLoadCell">
+              <!-- The actual scale reading; nothing is subtracted. -->
               <div class="text-h3 font-weight-bold">
-                {{
-                  liveWeight !== null
-                    ? Math.round(
-                        Math.max(
-                          0,
-                          liveWeight -
-                            (holder.associatedSpool?.coreWeight_g ??
-                              holder.associatedSpool?.filamentType
-                                ?.spoolWeight_g ??
-                              200),
-                        ),
-                      )
-                    : "—"
-                }}
-                <span class="text-h6 text-medium-emphasis">g filament</span>
+                {{ liveWeight !== null ? Math.round(liveWeight) : "—" }}
+                <span class="text-h6 text-medium-emphasis">g</span>
               </div>
               <div
-                v-if="liveWeight !== null"
+                v-if="liveWeight !== null && holder.associatedSpool"
                 class="text-caption text-medium-emphasis mt-1"
               >
-                {{ Math.round(liveWeight) }}g gross ·
-                {{
-                  holder.associatedSpool?.coreWeight_g ??
-                  holder.associatedSpool?.filamentType?.spoolWeight_g ??
-                  200
-                }}g spool core
+                ≈ {{ Math.round(Math.max(0, liveWeight - spoolCoreWeight)) }}g
+                filament · {{ spoolCoreWeight }}g spool core
               </div>
               <div
                 v-if="holder.associatedSpool"
@@ -375,7 +359,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted } from "vue";
+import { ref, computed, onMounted, onUnmounted } from "vue";
 import { useRoute } from "vue-router";
 import { assignmentColor, assignmentIcon, assignmentLabel } from "@/utils/spoolHolderTypes";
 import SpoolHolderForm from "@/components/forms/SpoolHolderForm.vue";
@@ -390,6 +374,13 @@ const holder = ref(null);
 const loading = ref(true);
 const showEdit = ref(false);
 const liveWeight = ref(null);
+// Empty-spool weight of the assigned spool, for the filament estimate only.
+const spoolCoreWeight = computed(
+  () =>
+    holder.value?.associatedSpool?.coreWeight_g ??
+    holder.value?.associatedSpool?.filamentType?.spoolWeight_g ??
+    200,
+);
 const liveRawAdc = ref(null);
 const liveNfcTagId = ref(null);
 const zeroing = ref(false);
