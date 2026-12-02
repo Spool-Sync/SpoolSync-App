@@ -83,14 +83,35 @@
             <div v-if="holder.hasLoadCell">
               <!-- The actual scale reading; nothing is subtracted. -->
               <div class="text-h3 font-weight-bold">
-                {{ liveWeight !== null ? Math.round(liveWeight) : "—" }}
+                {{ shownWeight !== null ? Math.round(shownWeight) : "—" }}
                 <span class="text-h6 text-medium-emphasis">g</span>
               </div>
+              <!-- Faster path: the scale's own BLE readings (Chrome/Edge). -->
               <div
-                v-if="liveWeight !== null && holder.associatedSpool"
+                v-if="bleAvailable"
+                class="text-caption mt-1 d-flex align-center justify-center ga-1"
+              >
+                <template v-if="bleConnected">
+                  <v-icon size="14" color="primary">mdi-bluetooth-connect</v-icon>
+                  <span class="text-primary">Live via Bluetooth</span>
+                  <v-btn size="x-small" variant="text" @click="disconnectBle">Stop</v-btn>
+                </template>
+                <v-btn
+                  v-else
+                  size="small"
+                  variant="tonal"
+                  prepend-icon="mdi-bluetooth"
+                  :loading="bleConnecting"
+                  @click="connectBle"
+                >
+                  Live via Bluetooth
+                </v-btn>
+              </div>
+              <div
+                v-if="shownWeight !== null && holder.associatedSpool"
                 class="text-caption text-medium-emphasis mt-1"
               >
-                ≈ {{ Math.round(Math.max(0, liveWeight - spoolCoreWeight)) }}g
+                ≈ {{ Math.round(Math.max(0, shownWeight - spoolCoreWeight)) }}g
                 filament · {{ spoolCoreWeight }}g spool core
               </div>
               <div
@@ -365,6 +386,7 @@ import { assignmentColor, assignmentIcon, assignmentLabel } from "@/utils/spoolH
 import SpoolHolderForm from "@/components/forms/SpoolHolderForm.vue";
 import { useSpoolHolderStore } from "@/store/spoolHolders";
 import { useUiStore } from "@/store/ui";
+import { bleSupported, connectBleScale } from "@/utils/bleScale";
 
 const uiStore = useUiStore();
 
@@ -407,7 +429,60 @@ const unwatch = spoolHolderStore.$subscribe((_mutation, state) => {
   if ("nfcTagId" in updated) liveNfcTagId.value = updated.nfcTagId ?? null;
 });
 
-onUnmounted(() => unwatch());
+// ── Live weight over Bluetooth ─────────────────────────────────────────────
+const bleWeight = ref(null);
+const bleConnected = ref(false);
+const bleConnecting = ref(false);
+let bleDisconnect = null;
+const bleAvailable = computed(
+  () => bleSupported() && !!holder.value?.esp32Device?.uniqueDeviceId,
+);
+const shownWeight = computed(() =>
+  bleConnected.value && bleWeight.value !== null ? bleWeight.value : liveWeight.value,
+);
+
+async function connectBle() {
+  bleConnecting.value = true;
+  try {
+    bleDisconnect = await connectBleScale(
+      holder.value.esp32Device.uniqueDeviceId,
+      holder.value.channel ?? 0,
+      {
+        onReading: (r) => {
+          const scale = holder.value.loadCellScale || 1;
+          const w = (r.raw - (holder.value.loadCellOffset ?? 0)) / scale;
+          const prev = bleWeight.value;
+          // Light smoothing of single reads; jump straight to big changes.
+          bleWeight.value = prev === null || Math.abs(w - prev) > 20 ? w : prev * 0.5 + w * 0.5;
+        },
+        onDisconnect: () => {
+          bleConnected.value = false;
+          bleWeight.value = null;
+          bleDisconnect = null;
+        },
+      },
+    );
+    bleConnected.value = true;
+  } catch (e) {
+    // NotFoundError = the user closed the chooser; not worth a toast.
+    if (e?.name !== "NotFoundError")
+      uiStore.notify({ message: `Bluetooth: ${e.message}`, type: "error" });
+  } finally {
+    bleConnecting.value = false;
+  }
+}
+
+function disconnectBle() {
+  bleDisconnect?.();
+  bleDisconnect = null;
+  bleConnected.value = false;
+  bleWeight.value = null;
+}
+
+onUnmounted(() => {
+  unwatch();
+  disconnectBle();
+});
 
 async function handleSaved() {
   showEdit.value = false;
