@@ -1,4 +1,4 @@
-import { PrismaClient } from '@prisma/client';
+import prisma from '../db.js';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import {
@@ -8,8 +8,6 @@ import {
   assertMayManageUser,
   pickFields,
 } from '../utils/userAccess.js';
-
-const prisma = new PrismaClient();
 
 function omitPassword(user) {
   const { passwordHash, ...rest } = user;

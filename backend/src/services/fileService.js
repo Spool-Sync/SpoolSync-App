@@ -1,4 +1,4 @@
-import { PrismaClient } from '@prisma/client';
+import prisma from '../db.js';
 import { writeFile, unlink, mkdir } from 'fs/promises';
 import { existsSync } from 'fs';
 import path from 'path';
@@ -6,7 +6,6 @@ import { randomUUID } from 'crypto';
 import { parseFile } from '../utils/gcodeParser.js';
 import logger from '../middleware/logger.js';
 
-const prisma = new PrismaClient();
 const STORAGE_PATH = process.env.FILE_STORAGE_PATH || './files';
 
 async function ensureStorageDir() {

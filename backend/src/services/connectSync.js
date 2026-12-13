@@ -10,13 +10,11 @@
 // itself. The slots are written directly, without the side effects of
 // assigning a spool by hand.
 
-import { PrismaClient } from '@prisma/client';
+import prisma from '../db.js';
 
 import { getIO } from '../websocket/index.js';
 import { notifyConnectSync } from '../websocket/connectSyncHub.js';
 import { setSpoolHolderCount } from './printerService.js';
-
-const prisma = new PrismaClient();
 
 export const TYPE = 'prusa_connect_local';
 export const MODE = 'prusa_connect';

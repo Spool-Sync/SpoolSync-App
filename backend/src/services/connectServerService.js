@@ -1,13 +1,11 @@
 import { createHash, randomBytes } from 'crypto';
-import { PrismaClient } from '@prisma/client';
+import prisma from '../db.js';
 import { getIO } from '../websocket/index.js';
 import { setSpoolHolderCount } from './printerService.js';
 import { cacheGet, cacheSet } from '../utils/cache.js';
 import { parseToolsFromDisplayName } from './printerFileService.js';
 import { saveLog } from './logService.js';
 import logger from '../middleware/logger.js';
-
-const prisma = new PrismaClient();
 
 // In-memory store for pending registration codes: code → { fingerprint, expiresAt }
 const pendingRegistrations = new Map();

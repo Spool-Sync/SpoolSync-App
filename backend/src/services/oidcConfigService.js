@@ -1,7 +1,5 @@
-import { PrismaClient } from '@prisma/client';
+import prisma from '../db.js';
 import fetch from 'node-fetch';
-
-const prisma = new PrismaClient();
 
 // Module-level discovery cache: { [issuer]: discoveryDoc }
 const discoveryCache = {};

@@ -1,5 +1,5 @@
 import express from "express";
-import { PrismaClient } from "@prisma/client";
+import prisma from "../db.js";
 import {
   prusaConnectLogin,
   getPrusaConnectToken,
@@ -11,8 +11,6 @@ import {
 import { ensureUpstreamForPrinter } from "../websocket/connectWs.js";
 import logger from "../middleware/logger.js";
 import { authenticate, requirePermission } from "../middleware/auth.js";
-
-const prisma = new PrismaClient();
 
 // Every route here needs a signed-in user or an API token (Bearer) holding the
 // route's permission. Nothing here is called by printers or the Prusa Connect

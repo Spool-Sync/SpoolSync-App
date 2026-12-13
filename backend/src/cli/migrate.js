@@ -74,8 +74,7 @@ function diffAgainstSchema({ script = false } = {}) {
 }
 
 async function readState() {
-  const { PrismaClient } = await import('@prisma/client');
-  const client = new PrismaClient();
+  const { default: client } = await import('../db.js');
   try {
     const [row] = await client.$queryRawUnsafe(`
       SELECT to_regclass('_prisma_migrations') IS NOT NULL AS "hasHistory",

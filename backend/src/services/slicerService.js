@@ -2,11 +2,9 @@
 // Auth: issues a long-lived (~30 day) bearer token the slicer reuses until expiry.
 // Catalog: serves the filament catalog as a Material → Manufacturer → Color cascade
 // (the same shape the on-printer wizard and the slicer's picker use).
-import { PrismaClient } from '@prisma/client';
+import prisma from '../db.js';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-
-const prisma = new PrismaClient();
 
 // Long-lived token for the desktop slicer (vs the short web session token).
 const SLICER_TOKEN_TTL = process.env.SLICER_TOKEN_TTL || '30d';

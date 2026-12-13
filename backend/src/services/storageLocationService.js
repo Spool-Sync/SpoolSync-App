@@ -1,7 +1,5 @@
-import { PrismaClient } from '@prisma/client';
+import prisma from '../db.js';
 import { getIO } from '../websocket/index.js';
-
-const prisma = new PrismaClient();
 
 const locationInclude = {
   spools: { include: { spool: { include: { filamentType: true } }, zone: { select: { zoneId: true, name: true } } } },

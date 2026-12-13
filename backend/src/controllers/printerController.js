@@ -25,11 +25,9 @@ import {
 } from '../services/connectServerService.js';
 import { getIO } from '../websocket/index.js';
 import logger from '../middleware/logger.js';
-import { PrismaClient } from '@prisma/client';
+import prisma from '../db.js';
 import { cacheGet, cacheSet, cacheDel } from '../utils/cache.js';
 import { toPublicPrinter, toPublicHolder } from '../utils/printerSerializer.js';
-
-const prisma = new PrismaClient();
 
 export async function cameraStream(req, res, next) {
   try {

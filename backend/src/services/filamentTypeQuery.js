@@ -2,11 +2,9 @@
 // whole table: after an OpenPrintTag catalogue import it holds ~16,500 rows.
 // GET /filament-types (every row, unpaged) is kept as it was for the web app.
 
-import { PrismaClient } from '@prisma/client';
+import prisma from '../db.js';
 
 import { normalizeUuid } from '../utils/openPrintTagUuid.js';
-
-const prisma = new PrismaClient();
 
 export const MAX_LIMIT = 200;
 const ORDERS = { name: 'name', brand: 'brand', material: 'material' };

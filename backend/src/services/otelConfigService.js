@@ -14,11 +14,9 @@
  * `endpoint` is set here.
  */
 
-import { PrismaClient } from '@prisma/client';
+import prisma from '../db.js';
 import fetch from 'node-fetch';
 import logger from '../middleware/logger.js';
-
-const prisma = new PrismaClient();
 
 const FORWARD_TIMEOUT_MS = 10_000;
 

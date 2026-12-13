@@ -18,12 +18,10 @@
 // (same id, or same time and weight) is not added twice.
 //
 // The whole push is one transaction: it lands entirely or not at all.
-import { PrismaClient } from '@prisma/client';
+import prisma from '../db.js';
 import { getIO } from '../websocket/index.js';
 import { notifyConnectSync } from '../websocket/connectSyncHub.js';
 import { resolveInstanceUuid, resolveTagFormat, normalizeUuid } from '../utils/openPrintTagUuid.js';
-
-const prisma = new PrismaClient();
 
 export const IMPORT_VERSION = 1;
 // What one push may carry: a large home inventory is a few hundred spools.

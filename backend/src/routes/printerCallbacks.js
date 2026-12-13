@@ -14,10 +14,9 @@ import { Router } from 'express';
 import { authenticateConnectRequest } from '../services/connectServerService.js';
 import { assignSpoolToHolder } from '../services/printerService.js';
 import * as otelConfigService from '../services/otelConfigService.js';
-import { PrismaClient } from '@prisma/client';
+import prisma from '../db.js';
 import logger from '../middleware/logger.js';
 
-const prisma = new PrismaClient();
 const router = Router();
 
 // Authenticate requests using the same Fingerprint + Token credentials

@@ -6,10 +6,8 @@ import * as esp32DeviceService from '../services/esp32DeviceService.js';
 import { reconcileAllConnectServerHolders } from '../services/connectServerService.js';
 import { saveLog } from '../services/logService.js';
 import { subscribeToFrames } from '../services/cameraService.js';
-import { PrismaClient } from '@prisma/client';
+import prisma from '../db.js';
 import { toPublicPrinter } from '../utils/printerSerializer.js';
-
-const prisma = new PrismaClient();
 
 // ── Authorisation model ──────────────────────────────────────────────────────
 //

@@ -19,13 +19,11 @@
 import { spawn } from 'child_process';
 import { mkdir, readdir, rm, unlink } from 'fs/promises';
 import path from 'path';
-import { PrismaClient } from '@prisma/client';
+import prisma from '../db.js';
 import { getIO } from '../websocket/index.js';
 import logger from '../middleware/logger.js';
 import { captureSnapshot } from './cameraService.js';
 import { frameDir, framePath, videoPath, compileVideo } from './timelapseService.js';
-
-const prisma = new PrismaClient();
 
 const FRAME_INTERVAL_MS = parseInt(process.env.TIMELAPSE_FRAME_INTERVAL_MS ?? '15000', 10);
 

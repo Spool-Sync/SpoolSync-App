@@ -1,11 +1,9 @@
-import { PrismaClient } from '@prisma/client';
+import prisma from '../db.js';
 import { getIO } from '../websocket/index.js';
 import { notifyConnectSync } from '../websocket/connectSyncHub.js';
 import { notifyCatalogChanged } from './connectServerService.js';
 import { resolveInstanceUuid, resolveTagFormat, normalizeUuid, deriveInstanceUuid } from '../utils/openPrintTagUuid.js';
 import logger from '../middleware/logger.js';
-
-const prisma = new PrismaClient();
 
 // Fire-and-forget nudge to connected printers that the catalog structure changed
 // so they refresh their on-USB cache. The firmware's version check gates any

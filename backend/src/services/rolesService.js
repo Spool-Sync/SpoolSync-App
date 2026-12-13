@@ -1,8 +1,6 @@
-import { PrismaClient } from '@prisma/client';
+import prisma from '../db.js';
 import { ALL_PERMISSIONS } from '../utils/permissions.js';
 import { assertMayDefineRole } from '../utils/userAccess.js';
-
-const prisma = new PrismaClient();
 
 export async function listRoles() {
   return prisma.customRole.findMany({

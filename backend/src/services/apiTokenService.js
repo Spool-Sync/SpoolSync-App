@@ -9,11 +9,9 @@
  * Prefix stored: first 12 chars (e.g. "ss_a1b2c3d4ef") for display/revocation.
  */
 
-import { PrismaClient } from '@prisma/client';
+import prisma from '../db.js';
 import { createHash, randomBytes } from 'crypto';
 import logger from '../middleware/logger.js';
-
-const prisma = new PrismaClient();
 
 /** SHA-256 hex digest of a token string. */
 export function hashToken(token) {
