@@ -11,6 +11,7 @@
     "db:migrate": "prisma migrate dev",
     "db:migrate:deploy": "node src/cli/migrate.js",
     "db:seed": "node --env-file=.env prisma/seed.js",
+    "db:seed:demo": "node --env-file=.env prisma/seed-demo.js",
     "db:studio": "prisma studio",
     "create-admin": "node src/cli/create-admin.js",
     "test": "node --test test/"

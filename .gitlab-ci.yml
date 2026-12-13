@@ -45,6 +45,10 @@ variables:
   TAG: "$CI_COMMIT_SHORT_SHA"
   NAMESPACE: spoolsync
   RELEASE: spoolsync
+  DB_NAME: spoolsync
+  # Unset for production; the App Review job overrides these.
+  VALUES_FILE: ""
+  PUBLIC_URL: https://spoolsync.honex.life
 
 # ---------------------------------------------------------------------------
 # validate
@@ -170,13 +174,16 @@ deploy:
         JWT_SECRET="$(openssl rand -hex 32)"
         echo "WARNING: generated a new JWT secret — existing sessions are invalidated"
       fi
-      DATABASE_URL="${SPOOLSYNC_DATABASE_URL:-postgresql://spoolsync:spoolsync@postgresql.databases.svc.cluster.local:5432/spoolsync?schema=public}"
+      DATABASE_URL="${SPOOLSYNC_DATABASE_URL:-postgresql://spoolsync:spoolsync@postgresql.databases.svc.cluster.local:5432/${DB_NAME}?schema=public}"
       SYSLOG_HOST_VALUE="${SYSLOG_HOST:-$(secret SYSLOG_HOST)}"
+      VALUES_ARGS=""
+      if [ -n "${VALUES_FILE}" ]; then VALUES_ARGS="--values ${VALUES_FILE}"; fi
 
       kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
       helm dependency build ./helm/spoolsync >/dev/null 2>&1 || true
       helm upgrade --install "$RELEASE" ./helm/spoolsync \
         --namespace "$NAMESPACE" \
+        $VALUES_ARGS \
         --set "backend.image.repository=$PULL_REGISTRY/spoolsync/backend" \
         --set "frontend.image.repository=$PULL_REGISTRY/spoolsync/frontend" \
         --set "backend.image.tag=$TAG" \
@@ -200,3 +207,31 @@ deploy:
   environment:
     name: production
     url: https://spoolsync.honex.life
+
+# ---------------------------------------------------------------------------
+# deploy:appreview — the App Review instance behind appreview.spool-sync.com.
+# Same chart and images as production, in its own namespace with its own
+# database (spoolsync_appreview). Manual: it must not roll on every commit,
+# because App Review points at a known-good build.
+# ---------------------------------------------------------------------------
+deploy:appreview:
+  extends: deploy
+  stage: deploy
+  resource_group: appreview
+  variables:
+    NAMESPACE: spoolsync-appreview
+    RELEASE: spoolsync-appreview
+    DB_NAME: spoolsync_appreview
+    VALUES_FILE: helm/spoolsync/values-appreview.yaml
+    PUBLIC_URL: https://appreview.spool-sync.com
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $SPOOLSYNC_REGISTRY_TOKEN'
+      when: manual
+      allow_failure: true
+    - if: '$CI_PIPELINE_SOURCE == "web" && $SPOOLSYNC_REGISTRY_TOKEN'
+      when: manual
+      allow_failure: true
+    - when: never
+  environment:
+    name: appreview
+    url: https://appreview.spool-sync.com
