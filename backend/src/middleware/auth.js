@@ -1,10 +1,8 @@
 import { Strategy as JwtStrategy, ExtractJwt } from 'passport-jwt';
-import { PrismaClient } from '@prisma/client';
+import prisma from '../db.js';
 import jwt from 'jsonwebtoken';
 import passport from 'passport';
 import { validateToken, validatePrinterToken } from '../services/apiTokenService.js';
-
-const prisma = new PrismaClient();
 
 export function configurePassport(passport) {
   const opts = {

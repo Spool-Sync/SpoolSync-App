@@ -1,9 +1,7 @@
-import { PrismaClient } from '@prisma/client';
+import prisma from '../db.js';
 import { syncStatus } from './printerService.js';
 import { getIO } from '../websocket/index.js';
 import logger from '../middleware/logger.js';
-
-const prisma = new PrismaClient();
 
 const POLL_INTERVAL_MS = parseInt(process.env.PRINTER_POLL_INTERVAL_MS ?? '30000', 10);
 // connect_server printers are considered offline if no telemetry received within this window

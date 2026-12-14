@@ -10,7 +10,7 @@
  */
 
 import express from 'express';
-import { PrismaClient } from '@prisma/client';
+import prisma from '../db.js';
 import { createHash, randomBytes } from 'crypto';
 import {
   generateRegistrationCode,
@@ -27,8 +27,6 @@ import { getById as getPrinterById } from '../services/printerService.js';
 import { getIO } from '../websocket/index.js';
 
 const router = express.Router();
-const prisma = new PrismaClient();
-
 // Use raw body for telemetry/events (firmware sends JSON but without Content-Type sometimes)
 router.use(express.json({ type: ['application/json', 'text/plain', '*/*'] }));
 

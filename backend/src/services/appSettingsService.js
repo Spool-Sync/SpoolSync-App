@@ -8,9 +8,7 @@
  * `db` is a parameter so tests can pass an in-memory stand-in for Prisma.
  */
 
-import { PrismaClient } from '@prisma/client';
-
-const prisma = new PrismaClient();
+import prisma from '../db.js';
 
 const SINGLETON_ID = 1;
 const DEFAULTS = Object.freeze({ registrationEnabled: false });

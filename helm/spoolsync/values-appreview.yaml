@@ -1,0 +1,24 @@
+# App Review instance — a second, independent SpoolSync deployment that Apple
+# can sign in to. Same chart and the same images as production, but its own
+# namespace, its own database (spoolsync_appreview) and demo data instead of
+# real users' inventory.
+#
+# Secrets (JWT_SECRET, DATABASE_URL) come from deploy.sh / CI, not this file.
+# Reached publicly through the Cloudflare tunnel as appreview.spool-sync.com;
+# the tunnel ingress controller creates the DNS record from the Ingress below.
+fullnameOverride: spoolsync-appreview
+
+ingress:
+  host: spoolsync-appreview.prague.k3s
+  tls:
+    - secretName: spoolsync-appreview-tls
+      hosts:
+        - spoolsync-appreview.prague.k3s
+
+cloudflareIngress:
+  host: appreview.spool-sync.com
+
+# Its own database lives on the shared CloudNativePG cluster, so the bundled
+# Bitnami PostgreSQL is not used.
+postgresql:
+  enabled: false

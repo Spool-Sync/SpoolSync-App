@@ -13,7 +13,7 @@
 
 import AdmZip from 'adm-zip';
 import { parse as parseYaml } from 'yaml';
-import { PrismaClient } from '@prisma/client';
+import prisma from '../db.js';
 
 import logger from '../middleware/logger.js';
 import { uuid5, normalizeUuid } from '../utils/openPrintTagUuid.js';
@@ -26,8 +26,6 @@ const MAX_ZIP_BYTES = 64 << 20;
 const MAX_ENTRIES = 50_000;
 const MAX_FILE_BYTES = 1 << 20;
 const MAX_TOTAL_BYTES = 64 << 20;
-
-const prisma = new PrismaClient();
 
 const BRAND_NS = '5269dfb7-1559-440a-85be-aba5f3eff2d2';
 const MATERIAL_NS = '616fc86d-7d99-4953-96c7-46d2836b9be9';

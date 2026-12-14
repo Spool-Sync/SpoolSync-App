@@ -1,10 +1,9 @@
 import { spawn } from 'child_process';
 import { mkdir, readFile, writeFile } from 'fs/promises';
 import path from 'path';
-import { PrismaClient } from '@prisma/client';
+import prisma from '../db.js';
 import logger from '../middleware/logger.js';
 
-const prisma = new PrismaClient();
 const BOUNDARY = 'spoolsyncframe';
 const JPEG_SOI = Buffer.from([0xff, 0xd8]);
 const JPEG_EOI = Buffer.from([0xff, 0xd9]);

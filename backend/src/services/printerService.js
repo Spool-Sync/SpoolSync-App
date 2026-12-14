@@ -1,4 +1,4 @@
-import { PrismaClient } from '@prisma/client';
+import prisma from '../db.js';
 import { getIO } from '../websocket/index.js';
 import { notifyConnectSync } from '../websocket/connectSyncHub.js';
 import * as integrationService from './integrationService.js';
@@ -12,8 +12,6 @@ import {
   queueFilamentPush,
 } from './connectServerService.js';
 import { mergeConnectionDetails, cleanConnectionDetails, mergeCameraUrl } from '../utils/connectionSecrets.js';
-
-const prisma = new PrismaClient();
 
 // States that indicate a print job finished (not paused, not error)
 const PRINT_COMPLETED_STATES = new Set(['OPERATIONAL', 'UNKNOWN', 'OFFLINE']);

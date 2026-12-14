@@ -11,7 +11,6 @@
 
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { PrismaClient } from '@prisma/client';
 import { createAdmin, credentialsNotice, generatePassword } from '../services/bootstrapService.js';
 
 const USAGE = `Usage: create-admin --email <email> [--username <name>] [--password <password>]
@@ -59,7 +58,8 @@ async function main() {
     return;
   }
 
-  const prisma = new PrismaClient();
+  // Imported here so --help and a usage error need no database client.
+  const { default: prisma } = await import('../db.js');
   try {
     const generated = !args.password;
     const password = args.password || generatePassword();

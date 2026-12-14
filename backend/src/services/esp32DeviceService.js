@@ -1,12 +1,10 @@
-import { PrismaClient } from '@prisma/client';
+import prisma from '../db.js';
 import { randomBytes } from 'crypto';
 import { getIO } from '../websocket/index.js';
 import { hashToken } from './apiTokenService.js';
 import * as spoolHolderService from './spoolHolderService.js';
 import * as presence from './esp32Presence.js';
 import logger from '../middleware/logger.js';
-
-const prisma = new PrismaClient();
 
 // Known I2C devices and how they expand to logical channels
 const I2C_DEVICE_MAP = {

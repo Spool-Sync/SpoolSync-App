@@ -1,7 +1,5 @@
-import { PrismaClient } from '@prisma/client';
+import prisma from '../db.js';
 import { redactText, redactValue } from '../utils/redact.js';
-
-const prisma = new PrismaClient();
 
 const MAX_LOGS = 2000;
 

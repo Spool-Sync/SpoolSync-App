@@ -1,9 +1,7 @@
-import { PrismaClient } from '@prisma/client';
+import prisma from '../db.js';
 import { getIO } from '../websocket/index.js';
 import { updateWeight } from './spoolService.js';
 import { isOnline as isDeviceOnline } from './esp32Presence.js';
-
-const prisma = new PrismaClient();
 
 // ── Ingest auto-sync debounce ──────────────────────────────────────────────────
 // When a known spool (matched by NFC tag) is placed on an ingest holder, wait

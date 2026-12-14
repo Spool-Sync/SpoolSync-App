@@ -1,8 +1,7 @@
-import { PrismaClient } from "@prisma/client";
+import prisma from "../db.js";
 import fetch from "node-fetch";
 import { getIO } from "../websocket/index.js";
 
-const prisma = new PrismaClient();
 const OFDB_BASE = "https://api.openfilamentdatabase.org/api/v1";
 
 // Get unique brands (manufacturers) — merges OFDB + local custom brands
