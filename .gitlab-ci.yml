@@ -18,9 +18,13 @@
 #                             proves the Dockerfiles still build.
 #   KUBE_CONFIG_PRAGUE        base64 kubeconfig for the Prague cluster. Without
 #                             it `deploy` exits green (nothing to deploy to).
+# Project variables:
+#   SPOOLSYNC_DATABASE_URL    production's PostgreSQL URL (masked, protected,
+#                             raw). Required: `deploy` fails without it. The URL
+#                             holds the password, so it never goes in this file.
 # Optional:
-#   SPOOLSYNC_JWT_SECRET, SPOOLSYNC_DATABASE_URL, SYSLOG_HOST — same fallbacks
-#   as deploy.sh (reuse the cluster secret / in-cluster DB).
+#   SPOOLSYNC_JWT_SECRET, SYSLOG_HOST — unset, the value in the cluster secret
+#   is kept.
 # ---------------------------------------------------------------------------
 
 stages: [validate, build, deploy]
@@ -189,12 +193,17 @@ deploy:
         SPOOLSYNC_JWT_SECRET="$APPREVIEW_JWT_SECRET"
         SYSLOG_HOST="${APPREVIEW_SYSLOG_HOST:-}"
       fi
+      # No default: it would put a password in this public file, and a deploy
+      # without the variable would replace the live URL with it.
+      if [ -z "${SPOOLSYNC_DATABASE_URL:-}" ]; then
+        echo "ERROR: SPOOLSYNC_DATABASE_URL is not set" >&2
+        exit 1
+      fi
       JWT_SECRET="${SPOOLSYNC_JWT_SECRET:-$(secret JWT_SECRET)}"
       if [ -z "$JWT_SECRET" ]; then
         JWT_SECRET="$(openssl rand -hex 32)"
         echo "WARNING: generated a new JWT secret — existing sessions are invalidated"
       fi
-      DATABASE_URL="${SPOOLSYNC_DATABASE_URL:-postgresql://spoolsync:spoolsync@postgresql.databases.svc.cluster.local:5432/spoolsync?schema=public}"
       SYSLOG_HOST_VALUE="${SYSLOG_HOST:-$(secret SYSLOG_HOST)}"
       VALUES_ARGS=""
       if [ -n "${VALUES_FILE}" ]; then VALUES_ARGS="--values ${VALUES_FILE}"; fi
@@ -209,7 +218,7 @@ deploy:
         --set "backend.image.tag=$TAG" \
         --set "frontend.image.tag=$TAG" \
         --set "secrets.jwtSecret=$JWT_SECRET" \
-        --set "secrets.databaseUrl=$DATABASE_URL" \
+        --set "secrets.databaseUrl=$SPOOLSYNC_DATABASE_URL" \
         --set "secrets.syslogHost=$SYSLOG_HOST_VALUE" \
         --wait --timeout 5m
 
