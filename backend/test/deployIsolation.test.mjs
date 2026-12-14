@@ -116,3 +116,10 @@ test('production still takes its own overrides, not App Review\'s', () => {
   assert.ok(helm.includes(`secrets.databaseUrl=${PRODUCTION.SPOOLSYNC_DATABASE_URL}`));
   assert.ok(helm.includes(`secrets.jwtSecret=${PRODUCTION.SPOOLSYNC_JWT_SECRET}`));
 });
+
+test('production is not deployed without its database URL', () => {
+  const { status, stderr, helm } = deploy('deploy', { ...PRODUCTION, SPOOLSYNC_DATABASE_URL: '' });
+  assert.notEqual(status, 0);
+  assert.match(stderr, /SPOOLSYNC_DATABASE_URL is not set/);
+  assert.equal(helm, null);
+});
