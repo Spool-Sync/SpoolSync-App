@@ -45,7 +45,6 @@ variables:
   TAG: "$CI_COMMIT_SHORT_SHA"
   NAMESPACE: spoolsync
   RELEASE: spoolsync
-  DB_NAME: spoolsync
   # Unset for production; the App Review job overrides these.
   VALUES_FILE: ""
   PUBLIC_URL: https://spoolsync.honex.life
@@ -169,12 +168,33 @@ deploy:
     - if [ -z "${KUBE_CONFIG_PRAGUE:-}" ]; then exit 0; fi
     - |
       secret() { kubectl get secret "$RELEASE-secret" -n "$NAMESPACE" -o jsonpath="{.data.$1}" 2>/dev/null | base64 -d 2>/dev/null || true; }
+      # App Review takes only its own inputs. They replace the production ones
+      # here, in the script, because a project, group or manual-run variable
+      # outranks anything under the job's `variables:`.
+      if [ "$CI_JOB_NAME" = "deploy:appreview" ]; then
+        NAMESPACE=spoolsync-appreview
+        RELEASE=spoolsync-appreview
+        VALUES_FILE=helm/spoolsync/values-appreview.yaml
+        refuse() { echo "ERROR: $1" >&2; exit 1; }
+        [ -n "${APPREVIEW_DATABASE_URL:-}" ] || refuse "APPREVIEW_DATABASE_URL is not set"
+        [ -n "${APPREVIEW_JWT_SECRET:-}" ] || refuse "APPREVIEW_JWT_SECRET is not set"
+        url="${APPREVIEW_DATABASE_URL%%\?*}"
+        hostpath="${url#*://}"
+        [ "$hostpath" != "$url" ] && [ "${hostpath#*/}" = "spoolsync_appreview" ] || refuse "APPREVIEW_DATABASE_URL must name the database spoolsync_appreview"
+        production_jwt="$(kubectl get secret spoolsync-secret -n spoolsync -o jsonpath='{.data.JWT_SECRET}' | base64 -d)"
+        if [ "$APPREVIEW_JWT_SECRET" = "$production_jwt" ] || [ "$APPREVIEW_JWT_SECRET" = "${SPOOLSYNC_JWT_SECRET:-}" ]; then
+          refuse "APPREVIEW_JWT_SECRET is the production secret"
+        fi
+        SPOOLSYNC_DATABASE_URL="$APPREVIEW_DATABASE_URL"
+        SPOOLSYNC_JWT_SECRET="$APPREVIEW_JWT_SECRET"
+        SYSLOG_HOST="${APPREVIEW_SYSLOG_HOST:-}"
+      fi
       JWT_SECRET="${SPOOLSYNC_JWT_SECRET:-$(secret JWT_SECRET)}"
       if [ -z "$JWT_SECRET" ]; then
         JWT_SECRET="$(openssl rand -hex 32)"
         echo "WARNING: generated a new JWT secret — existing sessions are invalidated"
       fi
-      DATABASE_URL="${SPOOLSYNC_DATABASE_URL:-postgresql://spoolsync:spoolsync@postgresql.databases.svc.cluster.local:5432/${DB_NAME}?schema=public}"
+      DATABASE_URL="${SPOOLSYNC_DATABASE_URL:-postgresql://spoolsync:spoolsync@postgresql.databases.svc.cluster.local:5432/spoolsync?schema=public}"
       SYSLOG_HOST_VALUE="${SYSLOG_HOST:-$(secret SYSLOG_HOST)}"
       VALUES_ARGS=""
       if [ -n "${VALUES_FILE}" ]; then VALUES_ARGS="--values ${VALUES_FILE}"; fi
@@ -213,6 +233,12 @@ deploy:
 # Same chart and images as production, in its own namespace with its own
 # database (spoolsync_appreview). Manual: it must not roll on every commit,
 # because App Review points at a known-good build.
+#
+# It needs its own CI variables and fails without them:
+#   APPREVIEW_DATABASE_URL  must name the database spoolsync_appreview
+#   APPREVIEW_JWT_SECRET    must differ from production's
+#   APPREVIEW_SYSLOG_HOST   optional
+# backend/test/deployIsolation.test.mjs checks that production's never reach it.
 # ---------------------------------------------------------------------------
 deploy:appreview:
   extends: deploy
@@ -221,7 +247,6 @@ deploy:appreview:
   variables:
     NAMESPACE: spoolsync-appreview
     RELEASE: spoolsync-appreview
-    DB_NAME: spoolsync_appreview
     VALUES_FILE: helm/spoolsync/values-appreview.yaml
     PUBLIC_URL: https://appreview.spool-sync.com
   rules:
