@@ -70,6 +70,14 @@ export async function create(data) {
     }
   }
 
+  // Neither a filament type nor the data to make one: say so, instead of
+  // failing on the foreign key.
+  if (!filamentTypeId) {
+    const err = new Error('A spool needs a filament type: send filamentTypeId or filamentTypeData');
+    err.status = 400;
+    throw err;
+  }
+
   const spool = await prisma.spool.create({
     data: {
       ...spoolData,

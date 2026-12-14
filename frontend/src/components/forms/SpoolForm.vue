@@ -401,7 +401,7 @@
             >
               <v-tooltip
                 v-for="variant in filteredFilamentTypes"
-                :key="variant.color || variant.filamentTypeId"
+                :key="variant.filamentTypeId || variant.color"
                 :text="variant.color"
                 :disabled="!variant.color"
                 location="top"
@@ -421,6 +421,9 @@
                 </template>
               </v-tooltip>
             </div>
+            <p v-else class="text-body-2 text-medium-emphasis mb-1">
+              No colours found for this material.
+            </p>
             <p
               v-if="selectedVariant?.color"
               class="text-body-2 text-medium-emphasis mt-1"
@@ -623,7 +626,11 @@
     <v-card-actions class="pa-4 pt-0">
       <v-spacer />
       <v-btn @click="$emit('cancel')">Cancel</v-btn>
-      <v-btn color="primary" :loading="saving" @click="handleSubmit"
+      <v-btn
+        color="primary"
+        :loading="saving"
+        :disabled="!spool && !selectedVariant"
+        @click="handleSubmit"
         >Save</v-btn
       >
     </v-card-actions>
@@ -878,6 +885,10 @@ async function loadVariants(materialName) {
 
 function isSelected(variant) {
   if (!selectedVariant.value) return false;
+  // Two custom types can share a colour; their ids tell them apart.
+  if (selectedVariant.value.filamentTypeId || variant.filamentTypeId) {
+    return selectedVariant.value.filamentTypeId === variant.filamentTypeId;
+  }
   return (
     selectedVariant.value.color === variant.color &&
     selectedVariant.value.colorHex === variant.colorHex
@@ -931,6 +942,8 @@ async function onMaterialChange(material) {
 }
 
 async function handleSubmit() {
+  // Create mode needs a colour picked (Enter in a field also submits).
+  if (!props.spool && !selectedVariant.value) return;
   saving.value = true;
   try {
     if (props.spool) {
